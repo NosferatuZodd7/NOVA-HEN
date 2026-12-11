@@ -101,8 +101,9 @@ Level: **Build verified**. Not loaded, not run, not tested on any console.
   backend reads `kern.ostype` / `kern.osrelease` with `sysctl`. The PS5 backend
   uses `uname()`, which links there.
 - Randomness: NOVA-SDK reads `/dev/urandom` on these targets (`__unix__`, not
-  Linux). Whether a payload may open it on a console is **not verified**. If it
-  cannot, pairing and login fail with an error; there is no weak fallback.
+  Linux). Whether a payload may open it on a console is **not verified**. The
+  Bridge probes it at start and fails closed (pairing and login refused, see
+  `docs/SECURITY_THREAT_MODEL.md`); there is no weak fallback.
 
 ### What was not used
 

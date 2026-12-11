@@ -9,8 +9,9 @@ permissions:
 
 # NOVA-SDK is checked out beside this repository, where CMakeLists.txt looks
 # for it (NOVA_SDK_DIR defaults to ../nova-sdk).
+# Same commit as NOVA_SDK_COMMIT in CMakeLists.txt.
 env:
-  NOVA_SDK_REF: claude/nova-ecosystem-master-plan-9dn2dn
+  NOVA_SDK_REF: 3c0662dfcb8b88301c54d586980aba146b564191
 
 jobs:
   host:

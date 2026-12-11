@@ -18,6 +18,10 @@ protocol version.
   `device_id` and answers before closing the device's connections (also the
   caller's); an unknown or expired `pairing_id` on `auth.pair.complete` is
   `NOT_FOUND` and no longer counts as a failed attempt.
+- Random source probed at start: without it the Bridge refuses pairing and
+  login (`CAPABILITY_UNAVAILABLE`) and reports a failing `rng` health check.
+- Docs: minimum capability set for OrbisLink and OrbisLinkTV in
+  `docs/COMPATIBILITY_MATRIX.md`.
 - Docs: architecture, security threat model, compatibility matrix, baseline
   builds, third-party notices; example config and profiles.
 

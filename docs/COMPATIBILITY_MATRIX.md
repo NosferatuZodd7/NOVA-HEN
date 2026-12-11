@@ -20,6 +20,51 @@ No row is device verified.
 
 The two consoles are tracked separately. Nothing about PS5 is inferred from PS4.
 
+## Minimum capability set for OrbisLink and OrbisLinkTV (v1)
+
+What the apps need from a Bridge, and where NOVA-HEN stands. Capability ids are
+exactly the ids of the NOVA-SDK manifest (`system.getCapabilities`, also returned
+by `auth.login`); "—" means the protocol has no capability id for it (it is part
+of every v1 Bridge). Status words:
+
+- **implemented (host-sim)**: implemented, automated tests and the NOVA-SDK
+  conformance run pass against the simulated host platform;
+- **build-only**: the console payload compiles and links with this code; never run
+  on a console;
+- **not planned for v1**: no protocol v1 method exists, or no public SDK function
+  to build it on.
+
+| Need | Capability id | Host | PS4 | PS5 | Conformance checks |
+|---|---|---|---|---|---|
+| Find the Bridge (port 7710, `/nova/v1`) | `events.hello` | implemented (host-sim) | build-only | build-only | `transport.*`, `hello.*` |
+| Console identity before pairing (`platform`, `bridge_version`, `protocol_version`) | `system.info` | implemented (host-sim) | build-only | build-only | `system.info_prelogin_reduced` |
+| Pairing with the 6-digit code | — (`auth.pair.begin`, `auth.pair.complete`) | implemented (host-sim) | build-only; code on the payload's stdout | build-only; code on the payload's stdout | `pairing.*`, `limits.unknown_pairing_not_counted` |
+| Login, per-message MAC | — (`auth.login`) | implemented (host-sim) | build-only | build-only | `login.*`, `mac.*`, `seq.*` |
+| Capability manifest | `system.capabilities` | implemented (host-sim) | build-only | build-only | `capabilities.*` |
+| Console identity after login (`firmware`, `provider`, `compatibility`) | `system.info` | implemented (host-sim) | build-only; `firmware` absent (Unsupported), target `unlisted` | build-only; same | `system.info_full` |
+| Status panel: uptime, connections, LAN | `system.status` | implemented (host-sim) | build-only | build-only | HEN tests |
+| Health line | `system.health`, `diagnostics` | implemented (host-sim) | build-only | build-only | HEN tests |
+| Live updates | `events`, `events.system.health_changed`, `events.system.warning`, `events.device.connected`, `events.device.disconnected` | implemented (host-sim) | build-only | build-only | `events.*` |
+| Progress of long operations | `jobs`, `events.job.started` … `events.job.cancelled` | implemented (host-sim) | build-only | build-only | `jobs.*` |
+| Revoke a paired device from the app | `auth.devices` (`ADMIN_OPERATIONS`) | implemented (host-sim, simulated console approval) | build-only, never granted: no console approval prompt; delete the device from `/data/nova/devices.json` instead | same as PS4 | `auth.revoke_self` |
+| Install a package | — | not planned for v1 | not planned for v1 | not planned for v1 | — |
+| Rest mode / wake | — | not planned for v1 | not planned for v1 | not planned for v1 | — |
+
+Install and rest mode: protocol v1 has no method for either, and the payload
+SDKs declare no public function for them. The apps keep their current paths: the
+homebrew environment's own installer (GoldHEN, etaHEN, nexHEN) for installs, and
+Remote Play for wake and rest mode. Remote Play never depends on the Bridge.
+
+Outside the minimum set (the apps may show them, but must not need them):
+`games.active`, `games.library`, `plugins.read`, `plugins.manage`,
+`telemetry.metrics`, `profiles`, `sessions`, `notifications`, and the
+`events.game.*`, `events.plugin.*`, `events.session.*`,
+`events.storage.changed`, `events.update.completed` events. On the consoles the
+game, plugin and provider-telemetry ones are Unsupported (table below).
+
+No hardware or user identifier of the console is exposed: an app
+keys its pairing by its own console record (OrbisLink: host-id, else address).
+
 ## Protocol capabilities
 
 | Capability (methods) | Host (simulated) | PS4 payload | PS5 payload |
@@ -63,5 +108,11 @@ never replaced by made-up data.
   `/data/nova/config.json`.
 - The pairing code is written to standard output; payload loaders usually send
   it back to the connection that sent the payload. Not written to klog.
-- Randomness comes from `/dev/urandom` (NOVA-SDK). If a payload cannot open it,
-  pairing and login fail.
+- Randomness comes from `/dev/urandom` (NOVA-SDK). The Bridge probes it at
+  start. If it cannot read it (then or later), the Bridge still runs but answers
+  `auth.pair.begin`, `auth.pair.complete` and `auth.login` with
+  `CAPABILITY_UNAVAILABLE` ("secure random source unavailable ..."), the `rng`
+  health check reports `failing`, and the reason is logged (echoed to the payload's stderr). There
+  is no fallback to weaker randomness. The SDK manifest has no capability id for
+  the random source, and no client can log in to read a manifest while it is
+  down, so the refusal itself is the report.

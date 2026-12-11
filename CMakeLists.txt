@@ -8,6 +8,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(NOVA_HEN_PLATFORM "host" CACHE STRING "Platform backend: host | ps4 | ps5")
 set_property(CACHE NOVA_HEN_PLATFORM PROPERTY STRINGS host ps4 ps5)
 set(NOVA_SDK_DIR "${CMAKE_SOURCE_DIR}/../nova-sdk" CACHE PATH "nova-sdk checkout (provides nova::protocol)")
+# NOVA-SDK commit this tree is tested against; keep NOVA_SDK_REF in .github/workflows/ci.yml equal.
+set(NOVA_SDK_COMMIT "3c0662dfcb8b88301c54d586980aba146b564191" CACHE STRING "NOVA-SDK commit fetched when NOVA_SDK_DIR is absent")
 option(NOVA_HEN_BUILD_TESTS "Build NOVA-HEN tests (host only)" ON)
 option(NOVA_HEN_SDK_CLIENT "Also build nova::client from nova-sdk for the integration test" ON)
 option(NOVA_HEN_WERROR "Treat warnings as errors" OFF)
@@ -31,13 +33,17 @@ if(EXISTS "${NOVA_SDK_DIR}/protocol/CMakeLists.txt")
   set(NOVA_BUILD_CLIENT ${_nova_client} CACHE BOOL "" FORCE)
   add_subdirectory("${NOVA_SDK_DIR}" "${CMAKE_BINARY_DIR}/nova-sdk")
   message(STATUS "nova-sdk: using ${NOVA_SDK_DIR}")
+  execute_process(COMMAND git -C "${NOVA_SDK_DIR}" describe --always --dirty --abbrev=40 --exclude=* OUTPUT_VARIABLE _sdk_head
+                  OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+  if(_sdk_head AND NOT _sdk_head STREQUAL NOVA_SDK_COMMIT)
+    message(WARNING "nova-sdk checkout is at ${_sdk_head}; NOVA-HEN is tested with ${NOVA_SDK_COMMIT}")
+  endif()
 else()
   set(NOVA_BUILD_CLIENT ${_nova_client} CACHE BOOL "" FORCE)
   include(FetchContent)
   FetchContent_Declare(nova_sdk
     GIT_REPOSITORY https://github.com/NosferatuZodd7/nova-sdk.git
-    GIT_TAG claude/nova-ecosystem-master-plan-9dn2dn
-    GIT_SHALLOW TRUE)
+    GIT_TAG ${NOVA_SDK_COMMIT})
   FetchContent_MakeAvailable(nova_sdk)
   message(STATUS "nova-sdk: fetched from GitHub")
 endif()

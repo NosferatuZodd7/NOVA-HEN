@@ -161,6 +161,57 @@ TEST(unknown_pairing_id_is_not_found_and_not_counted) {
              "RATE_LIMITED");
 }
 
+namespace {
+struct NoRandom {  // simulates a console where the random source cannot be read
+    NoRandom() { P::set_random_source([](void*, std::size_t) { return false; }); }
+    ~NoRandom() { P::set_random_source({}); }
+};
+bool rng_check_failing(nht::Env& env) {
+    const json health = env.rt->diagnostics().health();
+    for (auto& c : health["checks"])
+        if (c["id"] == "rng") return c["status"] == "failing";
+    return false;
+}
+}  // namespace
+
+TEST(no_random_source_at_startup_refuses_pairing_and_login) {
+    std::optional<nht::Env> env;
+    {
+        NoRandom off;
+        env.emplace();
+    }
+    REQUIRE(env->rt != nullptr);  // the Bridge still runs and says why it refuses
+    CHECK(!env->bridge().rng_ok());
+    CHECK(rng_check_failing(*env));
+    TestClient c(env->bridge());
+    CHECK(P::is_lower_hex(c.server_nonce, 32));  // hello stays well-formed
+    auto b = c.call("auth.pair.begin", {{"client_name", "x"}, {"client_kind", "tv"}, {"requested_scopes", json::array()},
+                                        {"client_nonce", P::generate_nonce()}});
+    CHECK_EQ(TestClient::code_of(b), "CAPABILITY_UNAVAILABLE");
+    CHECK(b["error"]["message"].get<std::string>().find("random source") != std::string::npos);
+    CHECK(env->last_code.empty());  // no pairing code was made or shown
+    CHECK_EQ(TestClient::code_of(c.login({"d-any", std::string(64, 'a')})), "CAPABILITY_UNAVAILABLE");
+}
+
+TEST(random_source_failing_later_disables_pairing_and_login) {
+    nht::Env env;
+    REQUIRE(env.rt != nullptr);
+    TestClient c(env.bridge());
+    auto cred = c.pair(env, "tv");
+    REQUIRE(cred.has_value());
+    const std::string nonce = P::generate_nonce();
+    json b;
+    {
+        NoRandom off;
+        b = c.call("auth.pair.begin", {{"client_name", "x"}, {"client_kind", "tv"}, {"requested_scopes", json::array()},
+                                       {"client_nonce", nonce}});
+    }
+    CHECK_EQ(TestClient::code_of(b), "CAPABILITY_UNAVAILABLE");
+    CHECK(!env.bridge().rng_ok());
+    CHECK(rng_check_failing(env));
+    CHECK_EQ(TestClient::code_of(c.login(*cred)), "CAPABILITY_UNAVAILABLE");  // stays off until restart
+}
+
 TEST(malformed_and_oversized_messages) {
     nht::Env env;
     REQUIRE(env.rt != nullptr);

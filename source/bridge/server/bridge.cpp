@@ -13,6 +13,14 @@ namespace P = nova::protocol;
 
 namespace nova::hen::bridge {
 
+namespace {
+const char* kNoRng = "secure random source unavailable: pairing and login are disabled until NOVA-HEN restarts with one";
+bool rng_works() {
+    unsigned char b[32];
+    return P::random_bytes(b, sizeof b);
+}
+}  // namespace
+
 struct Bridge::Session {
     std::uint64_t id = 0;
     std::shared_ptr<IConnection> conn;
@@ -39,6 +47,9 @@ Bridge::Bridge(BridgeDeps deps)
       caps_(d_.platform),
       broker_(d_.clock),
       started_mono_(d_.clock.mono_ms()) {
+    // Fail closed: without randomness no nonce, pairing code or device secret can be made.
+    rng_ok_ = rng_works();
+    if (!rng_ok_) d_.log.log(LogLevel::Error, "auth", kNoRng);
     auth_.set_on_revoked([this](const std::string& device_id) { close_device(device_id); });
     register_handlers(*this);
     bus_sub_ = d_.bus.subscribe("*", [this](const BusEvent& ev) {
@@ -84,7 +95,12 @@ std::uint64_t Bridge::open(std::shared_ptr<IConnection> conn) {
     auto s = std::make_shared<Session>();
     s->conn = std::move(conn);
     s->remote = s->conn->remote_address();
-    s->server_nonce = P::generate_nonce();
+    try {
+        s->server_nonce = P::generate_nonce();
+    } catch (const std::exception&) {
+        rng_ok_ = false;
+        s->server_nonce.assign(32, '0');  // keeps the hello well-formed; never used, auth is refused
+    }
     s->connected_wall = d_.clock.wall_ms();
     {
         std::lock_guard<std::mutex> lk(mu_);
@@ -208,6 +224,7 @@ json Bridge::sessions_json(std::uint64_t only) const {
 }
 
 P::Response Bridge::handle_auth(Session& s, const P::Request& req) {
+    if (!rng_ok_) return P::Response::failure(req.id, ErrorInfo::make(ErrorCode::CapabilityUnavailable, kNoRng));
     Params p(req.params);
     const std::int64_t now = d_.clock.mono_ms();
     try {
@@ -263,6 +280,11 @@ P::Response Bridge::handle_auth(Session& s, const P::Request& req) {
                                              {"capabilities", caps_.manifest(s.scopes)}});
     } catch (const RpcError& e) {
         return P::Response::failure(req.id, e.info);
+    } catch (const std::exception&) {
+        if (rng_works()) return P::Response::failure(req.id, ErrorInfo::make(ErrorCode::Internal, "authentication failed internally"));
+        rng_ok_ = false;  // the random source failed after startup
+        d_.log.log(LogLevel::Error, "auth", kNoRng);
+        return P::Response::failure(req.id, ErrorInfo::make(ErrorCode::CapabilityUnavailable, kNoRng));
     }
 }
 

@@ -77,6 +77,7 @@ public:
     void close_all(std::uint16_t code, const std::string& reason);
 
     int connection_count() const;
+    bool rng_ok() const { return rng_ok_; }  // false: pairing and login are refused
     AuthManager& auth() { return auth_; }
     CapabilityRegistry& capabilities() { return caps_; }
     std::vector<Notification> notifications() const;
@@ -107,6 +108,7 @@ private:
     mutable std::mutex notes_mu_;
     std::vector<Notification> notes_;
     std::uint64_t next_note_ = 1;
+    std::atomic<bool> rng_ok_{false};
 };
 
 void register_handlers(Bridge& b);

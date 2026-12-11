@@ -106,6 +106,11 @@ Outcome<std::unique_ptr<Runtime>> Runtime::create(Platform platform, RuntimeOpti
         return free.value() < (16u << 20) ? HealthCheck{"storage", HealthStatus::Failing, "less than 16 MiB free in data dir"}
                                           : HealthCheck{"storage", HealthStatus::Ok, "data dir has free space"};
     });
+    diag.add_check([self] {
+        return self->bridge_ && !self->bridge_->rng_ok()
+                   ? HealthCheck{"rng", HealthStatus::Failing, "no secure random source: pairing and login refused"}
+                   : HealthCheck{"rng", HealthStatus::Ok, "secure random source works"};
+    });
     diag.add_report_section("compatibility", [compat] { return to_json(compat); });
     diag.add_report_section("plugins", [self] {
         json arr = json::array();

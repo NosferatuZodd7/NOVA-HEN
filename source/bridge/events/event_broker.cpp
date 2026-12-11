@@ -1,11 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "nova_hen/bridge/event_broker.hpp"
 
+#include <cstdio>
+
 #include <nova/protocol/crypto.hpp>
 
 namespace nova::hen::bridge {
 
-EventBroker::EventBroker(const IClock& clock) : clock_(clock), instance_(nova::protocol::random_hex(4)) {}
+namespace {
+// Tells event ids of different runs apart. Not a secret: the clock serves when the random source is down.
+std::string instance_id(const IClock& clock) {
+    try {
+        return nova::protocol::random_hex(4);
+    } catch (const std::exception&) {
+        char b[9];
+        std::snprintf(b, sizeof b, "%08llx", static_cast<unsigned long long>(clock.wall_ms() & 0xffffffffLL));
+        return b;
+    }
+}
+}  // namespace
+
+EventBroker::EventBroker(const IClock& clock) : clock_(clock), instance_(instance_id(clock)) {}
 
 nova::protocol::Event EventBroker::make(const BusEvent& ev) {
     nova::protocol::Event e;

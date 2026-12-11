@@ -1,0 +1,71 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+# NOVA-SDK is checked out beside this repository, where CMakeLists.txt looks
+# for it (NOVA_SDK_DIR defaults to ../nova-sdk).
+env:
+  NOVA_SDK_REF: claude/nova-ecosystem-master-plan-9dn2dn
+
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler:
+          - { name: gcc, cc: gcc, cxx: g++ }
+          - { name: clang, cc: clang, cxx: clang++ }
+    name: host ${{ matrix.compiler.name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: NOVA-HEN
+      - uses: actions/checkout@v4
+        with:
+          repository: NosferatuZodd7/NOVA-SDK
+          ref: ${{ env.NOVA_SDK_REF }}
+          path: nova-sdk
+      - name: Configure
+        env:
+          CC: ${{ matrix.compiler.cc }}
+          CXX: ${{ matrix.compiler.cxx }}
+        run: cmake -S NOVA-HEN -B build -DCMAKE_BUILD_TYPE=Debug -DNOVA_HEN_WERROR=ON -DNOVA_SDK_DIR="$PWD/nova-sdk"
+      - name: Build
+        run: cmake --build build -j2
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  sanitizers:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer:
+          - { name: address+undefined, flags: "-fsanitize=address,undefined -fno-omit-frame-pointer" }
+          - { name: thread, flags: "-fsanitize=thread" }
+    name: ${{ matrix.sanitizer.name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: NOVA-HEN
+      - uses: actions/checkout@v4
+        with:
+          repository: NosferatuZodd7/NOVA-SDK
+          ref: ${{ env.NOVA_SDK_REF }}
+          path: nova-sdk
+      - name: Configure
+        run: >
+          cmake -S NOVA-HEN -B build -DCMAKE_BUILD_TYPE=Debug -DNOVA_SDK_DIR="$PWD/nova-sdk"
+          "-DCMAKE_CXX_FLAGS=${{ matrix.sanitizer.flags }}"
+          "-DCMAKE_C_FLAGS=${{ matrix.sanitizer.flags }}"
+          "-DCMAKE_EXE_LINKER_FLAGS=${{ matrix.sanitizer.flags }}"
+      - name: Build
+        run: cmake --build build -j2
+      - name: Test
+        run: ctest --test-dir build --output-on-failure

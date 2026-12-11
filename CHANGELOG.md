@@ -5,6 +5,10 @@ protocol version.
 
 ## Unreleased
 
+- `tools/nova-watch`: host tool that pairs (code from stdin) or logs in with a
+  stored credential (written owner-only), subscribes to every event and prints
+  each as one JSON line; used by step A5 of the hardware test plan. Tested
+  against `nova-bridge-host` (`tests/test_watch_tool.py`).
 - Fix: a second copy that cannot bind the Bridge port no longer removes the
   running copy's `.running` marker on exit, so an unclean end of the running
   copy still means safe mode at the next start.

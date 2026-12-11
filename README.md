@@ -78,6 +78,7 @@ source/common/      config, core, diagnostics, events, jobs, logging, profiles, 
 source/services/    game_context, plugin_manager, recovery, storage, telemetry, updates
 source/platform/    host (simulated), ps4, ps5 (payload backends, kept separate)
 cmake/toolchains/   ps4.cmake, ps5.cmake (payload SDK build profiles)
+tools/nova-watch/   host tool: prints a Bridge's events as JSON lines (hardware test plan)
 tests/              unit, security, transport and NOVA-SDK integration tests
 configs/            example config and profiles
 fixtures/host/      fixture for the simulated host platform

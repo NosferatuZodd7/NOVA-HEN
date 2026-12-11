@@ -76,6 +76,9 @@ klog (klog is commonly readable from the LAN).
   cmake --build build-sdk -j2 --target nova-conformance
   ```
 
+- `nova-watch` from a host build of this repository (`build/nova-watch`; built
+  when the NOVA-SDK client is available, which is the default). It pairs or logs
+  in, subscribes to every event and prints each as one JSON line.
 - OrbisLink built with `-DORBISLINK_WITH_NOVA=ON` at the same NOVA-SDK commit
   (client and Bridge on different SDK commits may not accept each other's
   message signatures).
@@ -221,10 +224,10 @@ is in terminal A (section 1.2), not on the TV.
 | A2 | Pair: `orbislink-cli nova-pair --host 192.0.2.21` and type the code from terminal A, or in the app: Settings → Consoles → *Status of the console in use* → **Pair with NOVA…**. | Paired. Terminal A shows the code line; `nova.log` shows `pairing started` and `device paired`, never the code. |
 | A3 | Pairing errors: a wrong code; three wrong codes; waiting more than 120 s. | "Wrong code" (the pairing stays); cancelled after three; expired. Each wrong code counts towards the per-address limit. |
 | A4 | Status: `orbislink-cli nova-status --host 192.0.2.21`, and the app's **NOVA** line. | Login works. Manifest: `games.*` and `plugins.*` Unsupported; `telemetry.metrics` with NOVA's own metrics only; `events.session.started`, `events.session.ended`, `events.device.connected`, `events.device.disconnected` supported. No privileged scope (`MANAGE_PLUGINS`, `ADMIN_OPERATIONS`) is granted: the consoles have no approval prompt. |
-| A5 | Events: subscribe to `session.*` and `device.*`, then log a second client in and out. | `device.connected {device_id, client_name, client_kind}`, then `session.started {session_id, device_id}`; on close `session.ended`, then `device.disconnected`. `session_id` matches `sessions.list`. **Not run** until a client shows NOVA events: OrbisLink lists them as pending. |
+| A5 | Events, in terminal B: `nova-watch --host 192.0.2.21 --store nova-watch.json --pair` and type the code from terminal A (later runs: the same without `--pair`). Then log a second client in and out: `orbislink-cli nova-status --host 192.0.2.21`, or a second `nova-watch` with the same `--store` stopped with Ctrl-C. | One JSON line per event: `device.connected {device_id, client_name, client_kind}`, then `session.started {session_id, device_id}`; on close `session.ended` with the same `session_id`, then `device.disconnected`. `nova-watch.json` is created owner-only (0600) and holds the device secret: never share it. Nothing secret is printed. Stop with Ctrl-C (exit status 0). |
 | A6 | Log: watch terminal A and `logs/nova.log` during A2 and A4; keep the activator's klog viewer open. | NOVA's lines (connections, logins, pairing) appear in both, with the client's address and name (redact them). The pairing code appears only in terminal A: **never** in `nova.log` or klog. |
 | A7 | Revoke. | Revoking through the API needs `ADMIN_OPERATIONS`, never granted on a console: `auth.devices.revoke` answers `PERMISSION_DENIED` (the conformance run checks this too). On a console a pairing is removed by stopping NOVA and deleting `/data/nova/devices.json` (every pairing goes). After the restart, `nova-status` is refused (`UNAUTHENTICATED`). OrbisLink's **Forget the pairing** only drops the PC's copy. |
-| A8 | Rest mode and wake: with NOVA running and a client logged in, put the console in rest mode, wait one minute, wake it (controller, or Remote Play wake from OrbisLink). | Not known yet; record what happens. Does 7710 answer after wake (A1)? Does `nova-status` log in? Is terminal A's connection still open? Any new lines in `nova.log`? If NOVA is gone, send it again: expect the safe-mode line (section 2) and pairings still in place. Remote Play wake never depends on NOVA. |
+| A8 | Rest mode and wake: with NOVA running and a client logged in, put the console in rest mode, wait one minute, wake it (controller, or Remote Play wake from OrbisLink). | Not known yet; record what happens. Does 7710 answer after wake (A1)? Does `nova-status` log in? Is terminal A's connection still open? What does a running `nova-watch` print (its state lines show a drop, reconnecting and logging in again)? Any new lines in `nova.log`? If NOVA is gone, send it again: expect the safe-mode line (section 2) and pairings still in place. Remote Play wake never depends on NOVA. |
 | A9 | Beside the activator's services: with its FTP, installer, klog and ELF loader running, use each once (FTP listing, installer status, klog output, loader accepting the ELF in L1) while NOVA runs. | All keep working. NOVA uses only TCP 7710; OrbisLink's defaults for the others are FTP 2121, installer 12800, klog 3232 or 9081, ELF loader 9021 or 9090. NOVA never touches the activator's files. |
 | A10 | Port conflict: send the ELF a second time while NOVA runs. | The second copy prints `NOVA: bridge failed: cannot listen on <address>:7710: <reason>` and exits; the first keeps answering (A4). The second copy leaves the first copy's `.running` marker alone (host test `copy_that_cannot_bind_leaves_the_running_marker`); its own lines include the safe-mode line, because it found that marker. If another program holds 7710, set `"bridge": {"port": <1024-65535>}` in `config.json` and pass `--nova-port` to OrbisLink and the new port to `nova-conformance`. |
 
@@ -245,9 +248,9 @@ console. Nothing about one console carries over to the other.
 ## 7. Clean-up
 
 1. Stop NOVA (section 2). If NOVA stays on the console, turn LAN off (N5).
-2. Remove the test pairings, including `nova-conformance`: delete
+2. Remove the test pairings, including `nova-conformance` and `nova-watch`: delete
    `/data/nova/devices.json` while NOVA is not running, and **Forget the
-   pairing** in OrbisLink.
+   pairing** in OrbisLink, and delete `nova-watch.json` on the PC.
 3. To remove NOVA completely, delete `/data/nova`. NOVA wrote nothing else.
 
 ## 8. Results template

@@ -28,16 +28,18 @@ cmake -S . -B build-tsan -G Ninja -DCMAKE_BUILD_TYPE=Debug "-DCMAKE_CXX_FLAGS=-f
 
 | Build | Result |
 |---|---|
-| GCC 13.3, `-Werror` | 8/8 test executables passed |
-| Clang 18.1, `-Werror` | 8/8 passed |
-| GCC, ASan + UBSan | 8/8 passed |
-| GCC, TSan | 8/8 passed |
+| GCC 13.3, `-Werror` | 9/9 tests passed |
+| Clang 18.1, `-Werror` | 9/9 passed |
+| GCC, ASan + UBSan | 9/9 passed |
+| GCC, TSan | 9/9 passed |
 
-The eight executables are `test_common`, `test_jobs`, `test_profiles`,
+The tests are the executables `test_common`, `test_jobs`, `test_profiles`,
 `test_services`, `test_bridge`, `test_security`, `test_transport` and
-`test_integration_sdk`. The last one runs the real NOVA-SDK client against the
-Bridge over loopback TCP. It exits 77 (skipped) when the SDK client target is
-absent. Clang sanitizer builds were not run here because the container has no
+`test_integration_sdk`, and `watch_tool`. `test_integration_sdk` runs the real
+NOVA-SDK client against the Bridge over loopback TCP; it exits 77 (skipped)
+when the SDK client target is absent. `watch_tool` (`tests/test_watch_tool.py`,
+Python 3) runs `nova-watch` against `nova-bridge-host`; it is not registered
+without the SDK client or Python 3. Clang sanitizer builds were not run here because the container has no
 `libclang_rt` sanitizer runtimes; CI runs ASan+UBSan and TSan with the
 runner's default compiler.
 

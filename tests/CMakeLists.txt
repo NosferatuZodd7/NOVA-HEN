@@ -18,3 +18,10 @@ if(TARGET nova::client)
 endif()
 add_test(NAME integration_sdk COMMAND test_integration_sdk)
 set_tests_properties(integration_sdk PROPERTIES SKIP_RETURN_CODE 77)
+
+# nova-watch (tools/) against the host nova-bridge-host, as the hardware test plan uses it.
+find_package(Python3 COMPONENTS Interpreter)
+if(TARGET nova-watch AND Python3_Interpreter_FOUND)
+  add_test(NAME watch_tool COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/test_watch_tool.py
+                                   $<TARGET_FILE:nova-bridge-host> $<TARGET_FILE:nova-watch>)
+endif()

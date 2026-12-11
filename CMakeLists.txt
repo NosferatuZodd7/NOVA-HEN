@@ -94,6 +94,13 @@ if(NOVA_HEN_PLATFORM STREQUAL "host")
   target_link_libraries(nova-bridge-host PRIVATE nova_hen_platform_host)
   nova_hen_warnings(nova-bridge-host)
 
+  # Event watcher for docs/HARDWARE_TEST_PLAN.md; needs NOVA-SDK's client.
+  if(TARGET nova::client)
+    add_executable(nova-watch tools/nova-watch/nova_watch.cpp)
+    target_link_libraries(nova-watch PRIVATE nova_hen_core nova::client)
+    nova_hen_warnings(nova-watch)
+  endif()
+
   if(NOVA_HEN_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)

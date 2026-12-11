@@ -5,6 +5,9 @@ protocol version.
 
 ## Unreleased
 
+- Fix: a second copy that cannot bind the Bridge port no longer removes the
+  running copy's `.running` marker on exit, so an unclean end of the running
+  copy still means safe mode at the next start.
 - `docs/HARDWARE_TEST_PLAN.md`: the step-by-step PS4/PS5 hardware test plan
   with a results template (nothing has run on a console yet). CI's console job
   now publishes each ELF with its SHA-256 as an artifact.

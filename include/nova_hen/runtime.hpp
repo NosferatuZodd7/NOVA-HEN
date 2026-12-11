@@ -64,6 +64,7 @@ private:
     std::unique_ptr<bridge::BridgeServer> server_;
     std::vector<std::string> config_warnings_;
     bool stopped_ = false;
+    bool keep_marker_ = false;  // the server did not start: `.running` may belong to a running copy
 };
 
 }  // namespace nova::hen

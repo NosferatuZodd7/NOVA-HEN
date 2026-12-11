@@ -155,6 +155,27 @@ TEST(runtime_restores_corrupt_config_from_last_good) {
     }
 }
 
+TEST(copy_that_cannot_bind_leaves_the_running_marker) {
+    nht::TempDir d;
+    auto start = [&](int port) -> std::unique_ptr<Runtime> {
+        RuntimeOptions ro;
+        ro.data_dir = d.path;
+        ro.port = port;
+        auto rt = Runtime::create(host_platform(d.path), ro);
+        return rt.is_ok() ? std::move(rt.value()) : nullptr;
+    };
+    auto first = start(0);
+    REQUIRE(first && first->start_server().is_ok());
+    {
+        auto second = start(first->port());  // NOVA already runs: the port is taken
+        REQUIRE(second != nullptr);
+        CHECK(!second->start_server().is_ok());
+    }
+    CHECK(path_exists(d.path + "/.running"));  // the running copy's crash detection survives
+    first->stop();
+    CHECK(!path_exists(d.path + "/.running"));
+}
+
 TEST(telemetry_quality_is_explicit) {
     nht::TempDir d;
     Platform p = host_platform(d.path);

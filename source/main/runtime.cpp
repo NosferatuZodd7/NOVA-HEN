@@ -142,7 +142,9 @@ Status Runtime::start_server() {
     o.max_connections = cfg.bridge.max_connections;
     server_ = std::make_unique<bridge::BridgeServer>(*bridge_, *log_, o);
     if (lan) log_->log(LogLevel::Warn, "transport", "LAN access enabled: traffic is not encrypted (no TLS in protocol v1)");
-    return server_->start();
+    Status s = server_->start();
+    keep_marker_ = !s;
+    return s;
 }
 
 void Runtime::stop() {
@@ -151,7 +153,7 @@ void Runtime::stop() {
     if (server_) server_->stop();
     if (bridge_) bridge_->close_all(1001, "shutting down");
     if (jobs_) jobs_->stop();
-    if (recovery_) recovery_->end_run();
+    if (recovery_ && !keep_marker_) recovery_->end_run();
     if (log_) log_->log(LogLevel::Info, "runtime", "stopped cleanly");
 }
 

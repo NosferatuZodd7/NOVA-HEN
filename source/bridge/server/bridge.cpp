@@ -31,6 +31,7 @@ struct Bridge::Session {
     std::mutex mu;  // guards everything below
     bool authenticated = false;
     bool closed = false;
+    bool expired = false;  // SESSION_EXPIRED was answered; the next message closes
     std::string device_id, client_name;
     ClientKind kind = ClientKind::Tv;
     ScopeSet scopes;
@@ -158,11 +159,12 @@ void Bridge::deliver(const BusEvent& ev) {
         std::lock_guard<std::mutex> lk(mu_);
         for (auto& [id, s] : sessions_) all.push_back(s);
     }
+    const std::int64_t now = d_.clock.mono_ms();
     for (auto& s : all) {
         bool match = false;
         {
             std::lock_guard<std::mutex> lk(s->mu);
-            if (!s->authenticated || !s->scopes.has(Scope::ReadSystem)) continue;
+            if (!s->authenticated || now >= s->expires_mono || !s->scopes.has(Scope::ReadSystem)) continue;
             for (auto& p : s->subs) match = match || event_matches(p, ev.name);
         }
         if (match) s->conn->send_text(text);
@@ -196,7 +198,7 @@ json Bridge::update_subscriptions(std::uint64_t conn_id, const std::vector<std::
     } else {
         for (auto& p : patterns) s->subs.erase(std::remove(s->subs.begin(), s->subs.end(), p), s->subs.end());
     }
-    return {{"subscriptions", s->subs}};
+    return {{"subscribed", s->subs}};
 }
 
 json Bridge::sessions_json(std::uint64_t only) const {
@@ -310,6 +312,11 @@ void Bridge::on_text(std::uint64_t conn_id, const std::string& text) {
                                                                    {{"retry_after_ms", 100}})));
     std::unique_lock<std::mutex> lk(s->mu);
     if (s->closed) return;
+    if (s->expired) {  // §4.3: the message after SESSION_EXPIRED ends the connection
+        lk.unlock();
+        s->conn->close(P::ws::close_code::PolicyViolation, "session expired");
+        return;
+    }
     const std::int64_t now = d_.clock.mono_ms();
     if (std::int64_t wait = s->bucket.take(now)) {
         lk.unlock();
@@ -329,13 +336,21 @@ void Bridge::on_text(std::uint64_t conn_id, const std::string& text) {
     };
 
     if (s->authenticated) {
-        if (now >= s->expires_mono) return fail_close(ErrorCode::Unauthenticated, "session expired");
-        if (!auth_.is_active(s->device_id)) return fail_close(ErrorCode::Unauthenticated, "device revoked");
         if (!req.seq || !req.mac || *req.seq <= s->last_seq || !P::verify_mac(s->key, text, *req.mac)) {
             d_.log.log(LogLevel::Warn, "bridge", "replay or bad mac; closing", cid);
             return fail_close(ErrorCode::ReplayDetected, "seq not increasing or bad mac");
         }
         s->last_seq = *req.seq;
+        // Only a correctly signed request learns that the session expired; it is not executed.
+        // No re-login here: it would reuse this connection's server_nonce, hence the session key.
+        if (now >= s->expires_mono) {
+            s->authenticated = false;
+            s->expired = true;
+            lk.unlock();
+            return send(*s, P::Response::failure(req.id, ErrorInfo::make(ErrorCode::SessionExpired,
+                                                                         "session expired: reconnect and log in again")));
+        }
+        if (!auth_.is_active(s->device_id)) return fail_close(ErrorCode::Unauthenticated, "device revoked");
     }
     const P::MethodInfo* m = P::find_method(req.method);
     if (!m || (!rpc_.has(req.method) && req.method.rfind("auth.", 0) != 0)) {

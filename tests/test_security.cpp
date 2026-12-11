@@ -67,8 +67,36 @@ TEST(session_expires_after_one_hour) {
     REQUIRE(TestClient::code_of(c.login(*cred)) == "OK");
     env.clock.advance(3599'000);
     CHECK_EQ(TestClient::code_of(c.call("system.getStatus")), "OK");
+    c.call("events.subscribe", {{"events", {"job.*"}}});
+    std::size_t seen = c.conn->messages().size();
+    env.rt->bus().publish(nova::hen::BusEvent{"job.started", {{"job_id", "j-x"}}});
+    CHECK_EQ(c.conn->messages().size(), seen + 1);  // delivered while the session is valid
     env.clock.advance(2'000);
-    CHECK_EQ(c.call("system.getStatus")["error"]["code"], "UNAUTHENTICATED");
+    // A correctly signed request after expiry is answered SESSION_EXPIRED and not executed.
+    const std::size_t jobs_before = env.rt->jobs().list().size();
+    auto r = c.call("diagnostics.getReport");
+    CHECK_EQ(r["error"]["code"], "SESSION_EXPIRED");
+    CHECK_EQ(r["error"]["retryable"], false);
+    CHECK_EQ(env.rt->jobs().list().size(), jobs_before);
+    CHECK(!c.conn->closed);
+    // No events after expiry, and the next message closes the connection.
+    seen = c.conn->messages().size();
+    env.rt->bus().publish(nova::hen::BusEvent{"job.started", {{"job_id", "j-x"}}});
+    CHECK_EQ(c.conn->messages().size(), seen);
+    c.call("auth.login", {{"device_id", cred->device_id}, {"client_nonce", P::generate_nonce()}, {"proof", std::string(64, '0')}});
+    CHECK(c.conn->closed);
+    CHECK_EQ(c.conn->close_code, 1008);
+}
+
+TEST(expired_session_with_bad_signature_is_replay) {
+    nht::Env env;
+    REQUIRE(env.rt != nullptr);
+    TestClient c(env.bridge());
+    auto cred = c.pair(env, "tv");
+    REQUIRE(TestClient::code_of(c.login(*cred)) == "OK");
+    env.clock.advance(3601'000);
+    c.key[0] ^= 1;  // signature check comes first
+    CHECK_EQ(c.call("system.getStatus")["error"]["code"], "REPLAY_DETECTED");
     CHECK(c.conn->closed);
 }
 

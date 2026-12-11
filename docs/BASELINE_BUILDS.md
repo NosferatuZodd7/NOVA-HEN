@@ -7,7 +7,12 @@ builds reach **Build verified** only. Nothing has run on a PS4 or PS5.
 ## Host (Linux)
 
 Tools: Ubuntu 24.04, GCC 13.3.0, Clang 18.1.3, CMake 3.28.3, Ninja 1.11.1,
-NOVA-SDK checked out at `../nova-sdk`.
+NOVA-SDK at the pinned commit (`NOVA_SDK_COMMIT` in `CMakeLists.txt`).
+
+The default `../nova-sdk` checkout is used as it is; CMake warns when it is at
+another commit or has local changes. The results below come from a separate,
+clean checkout of the pinned commit (`-DNOVA_SDK_DIR=...`): a build once picked
+up a half-written sibling checkout that another session was changing.
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNOVA_HEN_WERROR=ON

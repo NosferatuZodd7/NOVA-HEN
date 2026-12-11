@@ -65,6 +65,38 @@ game, plugin and provider-telemetry ones are Unsupported (table below).
 No hardware or user identifier of the console is exposed: an app
 keys its pairing by its own console record (OrbisLink: host-id, else address).
 
+## Maintainer's capability priorities, mapped to v1
+
+In the agreed order. The left column uses the maintainer's names. These are not
+SDK capability ids; the SDK ids and scopes (`READ_SYSTEM`, `READ_LIBRARY`,
+`READ_TELEMETRY`, `READ_DIAGNOSTICS`, `MEDIA_STREAM`, `MEDIA_EXPORT`,
+`MANAGE_PLUGINS`, `MANAGE_PROFILES`, `MANAGE_JOBS`, `ADMIN_OPERATIONS`) are
+the ones NOVA-SDK defines. "No v1 method" means the protocol has nothing to
+call, so no Bridge (host or console) can offer it.
+
+Basis for the console column: the pinned payload SDKs (ps4-payload-sdk v0.9,
+ps5-payload-sdk v0.50) declare no `sce*` function in their public headers. Their
+console-specific headers are `klog.h` (write-only: `klog_printf`), `kernel.h`,
+`mdbg.h` and (PS5) `iommu.h`, which NOVA-HEN does not use (kernel and debugger
+memory access), plus `authid.h`, `nid.h` and `payload.h`. Everything else is
+FreeBSD libc / POSIX.
+
+| # | Priority | SDK capability id (scope) | Host | PS4 | PS5 |
+|---|---|---|---|---|---|
+| 1 | install + queues | none: no v1 method | not planned for v1 | not planned for v1: no declared installer API in the SDK | not planned for v1: same |
+| 2 | status.read | `system.info`, `system.status`, `system.health` (`READ_SYSTEM`); `diagnostics` (`READ_DIAGNOSTICS`) | implemented (host-sim) | build-only; firmware and model Unsupported | build-only; firmware and model Unsupported |
+| 3 | events.read | `events` and `events.<name>` (`READ_SYSTEM`) | implemented (host-sim) | build-only for NOVA's own events (`job.*`, `device.*`, `plugin.*`, `system.*`, `update.completed`); `game.*` Unsupported | same as PS4 |
+| 3a | "screen is Remote-Play-streamable" signal | none: no v1 event | not planned for v1 | not planned for v1: no declared API to learn it | not planned for v1: same |
+| 4 | power.write (rest mode, wake, reboot) | none: no v1 method | not planned for v1 | not planned for v1; Remote Play keeps doing wake and rest mode | not planned for v1; same |
+| 5 | log.read | NOVA's own log: `diagnostics` (`READ_DIAGNOSTICS`, `diagnostics.getLogs`) | implemented (host-sim) | build-only | build-only |
+| 5a | log.read: klog | none: no v1 method | not planned for v1 | not planned for v1: the SDK's `klog.h` only writes; apps keep reading the environment's klog service | not planned for v1: same |
+| 6 | saves.read / saves.write | none: no v1 method | not planned for v1 | not planned for v1: no declared save-data API; never key extraction or re-signing | not planned for v1: same |
+| 7 | files.read / files.write (allowlist) | none: no v1 method (the storage provider is internal, NOVA data directory only) | not planned for v1 | not planned for v1 (POSIX file access exists, but there is no method to expose it) | not planned for v1: same |
+| 8 | on-screen notifications | none: no v1 method (`notifications.*` are Bridge-to-client notices, not on-screen) | not planned for v1 (the simulated notifier only prints the pairing code) | not planned for v1: no declared notification API; the pairing code goes to stdout | not planned for v1: same |
+
+Anything that becomes planned needs, first, a protocol method and scope in
+NOVA-SDK and, for the consoles, a function declared in a public SDK header.
+
 ## Protocol capabilities
 
 | Capability (methods) | Host (simulated) | PS4 payload | PS5 payload |

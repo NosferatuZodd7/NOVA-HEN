@@ -17,6 +17,8 @@ complements GoldHEN, etaHEN or nexHEN instead of replacing them.
 | Bridge: WebSocket transport, pairing, login, per-message MAC, replay protection, scopes, rate limits | Implemented, automated tests passed (host) |
 | Services: jobs, profiles, events, storage, telemetry, plugin manager, recovery, game context, updates | Implemented, automated tests passed (host, simulated platform) |
 | Integration with the NOVA-SDK client (pair, login, calls, events) | Automated test passed (host) |
+| NOVA-SDK conformance checks (pinned SDK commit, see `NOVA_SDK_COMMIT`) | 0 failed (host); counts in [`docs/BASELINE_BUILDS.md`](docs/BASELINE_BUILDS.md) |
+| Random source | Probed at start; without one, pairing and login are refused (fail closed) |
 | PS4 / PS5 payloads (`nova-hen-ps4.elf`, `nova-hen-ps5.elf`), separate backends | Build verified (cross-built with ps4/ps5-payload-sdk); games, plugins, telemetry and capture report Unsupported |
 | Hardware | **Never run on a console** |
 
@@ -75,7 +77,7 @@ fixtures/host/      fixture for the simulated host platform
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — layers, interfaces, request pipeline, data directory
 - [`docs/SECURITY_THREAT_MODEL.md`](docs/SECURITY_THREAT_MODEL.md) — assets, adversaries, no-TLS limitation, mitigations and tests
 - [`docs/BASELINE_BUILDS.md`](docs/BASELINE_BUILDS.md) — exact host and console build commands, toolchain versions, results
-- [`docs/COMPATIBILITY_MATRIX.md`](docs/COMPATIBILITY_MATRIX.md) — what each backend supports, per capability
+- [`docs/COMPATIBILITY_MATRIX.md`](docs/COMPATIBILITY_MATRIX.md) — the minimum capability set for the apps, the maintainer's priorities mapped to v1, and what each backend supports
 - [`CHANGELOG.md`](CHANGELOG.md), [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)
 
 ## Licence

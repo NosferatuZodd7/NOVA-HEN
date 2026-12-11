@@ -205,14 +205,20 @@ void register_handlers(Bridge& b) {
     });
 
     // ---- events
-    rpc.add("events.subscribe", [&b](RpcContext& ctx, const Params& p) {
-        auto patterns = p.str_array("events", 32, 64, true);
-        for (auto& pat : patterns)
+    // §8: `events` holds 1..32 patterns; unsubscribe without it removes all.
+    auto patterns = [](const RpcContext& ctx, const Params& p, bool required) {
+        auto v = p.str_array("events", 32, 64, required);
+        if (v.empty() && (required || ctx.request->params.contains("events")))
+            Params::invalid("params.events must hold 1 to 32 patterns");
+        for (auto& pat : v)
             if (!P::is_valid_event_pattern(pat)) Params::invalid("invalid event pattern: " + pat);
-        return b.update_subscriptions(ctx.conn_id, patterns, true);
+        return v;
+    };
+    rpc.add("events.subscribe", [&b, patterns](RpcContext& ctx, const Params& p) {
+        return b.update_subscriptions(ctx.conn_id, patterns(ctx, p, true), true);
     });
-    rpc.add("events.unsubscribe", [&b](RpcContext& ctx, const Params& p) {
-        return b.update_subscriptions(ctx.conn_id, p.str_array("events", 64, 64, false), false);
+    rpc.add("events.unsubscribe", [&b, patterns](RpcContext& ctx, const Params& p) {
+        return b.update_subscriptions(ctx.conn_id, patterns(ctx, p, false), false);
     });
 
     // ---- jobs

@@ -24,6 +24,11 @@ protocol version.
   `docs/COMPATIBILITY_MATRIX.md`.
 - NOVA-SDK pinned by commit (`NOVA_SDK_COMMIT`, CI `NOVA_SDK_REF`), now
   `608526d` (MAC with `mac` last, `SESSION_EXPIRED`, params schema).
+- Session expiry per the hardened contract: the signature is checked first; a
+  correctly signed request after expiry gets `SESSION_EXPIRED` and is not
+  executed; the next message closes the connection; no events after expiry.
+- `events.subscribe` / `events.unsubscribe` answer `{"subscribed": [...]}` (was
+  `subscriptions`) and take 1..32 patterns.
 - Docs: architecture, security threat model, compatibility matrix, baseline
   builds, third-party notices; example config and profiles.
 

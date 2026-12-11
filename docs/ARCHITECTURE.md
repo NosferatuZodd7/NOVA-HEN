@@ -77,8 +77,10 @@ wires the services, the Bridge and the transport on top of any `Platform`.
 1. size limit (256 KiB; the transport closes with 1009 before this point),
 2. strict envelope decode (`nova::protocol::decode_request`),
 3. per-connection in-flight limit (64) and token bucket (20/s, burst 40),
-4. if logged in: session expiry, device not revoked, `seq` strictly increasing,
-   `mac` valid; otherwise `REPLAY_DETECTED` and close 1008,
+4. if logged in: `seq` strictly increasing and `mac` valid (otherwise
+   `REPLAY_DETECTED` and close 1008), then session expiry (`SESSION_EXPIRED`,
+   not executed; the next message closes 1008), then device not revoked
+   (`UNAUTHENTICATED` and close 1008),
 5. method lookup (`METHOD_NOT_FOUND`), pre-login whitelist (`UNAUTHENTICATED`),
 6. auth methods are handled by the session layer; for the rest: scope check
    (`PERMISSION_DENIED`), capability check (`CAPABILITY_UNSUPPORTED` /
@@ -136,16 +138,22 @@ Decided with NOVA-SDK (checked by its `nova-conformance` tool):
 - a wrong proof for a live pairing counts towards the same 5 failures per minute
   per address as failed logins;
 - `auth.devices.revoke` answers `{"revoked": "<device_id>"}` first, then closes
-  that device's connections with 1008, including the caller's own.
+  that device's connections with 1008, including the caller's own;
+- an expired session: the first correctly signed request gets `SESSION_EXPIRED`
+  and is not executed, events stop, and the next message on that connection
+  closes it (1008). There is no re-login on that connection: it would reuse its
+  `server_nonce`, hence the session key;
+- `events.subscribe` / `events.unsubscribe` take 1..32 patterns and answer
+  `{"subscribed": [...]}`, the connection's patterns after the call;
+  `events.unsubscribe` without `events` removes all.
 
 Where PROTOCOL.md is silent NOVA-HEN chose:
 
 - privileged scopes are confirmed on the console only after the pairing proof
   was verified, so unauthenticated peers cannot trigger approval prompts;
-- an expired session gets `UNAUTHENTICATED` and the connection is closed (1008),
-  because logging in again with the same `server_nonce` would reuse the session key;
-- `events.unsubscribe {events?: [...]}`; no list means all;
-- `session.*` events are not emitted (their meaning is not defined yet).
+- at most 64 subscription patterns per connection (`INVALID_REQUEST` above);
+- `session.started` / `session.ended` (defined since NOVA-SDK `608526d`) are not
+  emitted yet; the manifest lists them as unsupported.
 
 ## Adding a platform backend
 

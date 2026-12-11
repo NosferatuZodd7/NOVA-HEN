@@ -149,7 +149,9 @@ TEST(jobs_and_events_flow) {
     auto cred = c.pair(env, "desktop", {"READ_SYSTEM", "READ_DIAGNOSTICS", "MANAGE_JOBS", "MANAGE_PLUGINS"});
     REQUIRE(cred.has_value());
     REQUIRE(TestClient::code_of(c.login(*cred)) == "OK");
-    CHECK_EQ(c.call("events.subscribe", {{"events", {"job.*", "plugin.*"}}})["result"]["subscriptions"].size(), 2u);
+    CHECK_EQ(c.call("events.subscribe", {{"events", {"job.*", "plugin.*"}}})["result"]["subscribed"].size(), 2u);
+    CHECK_EQ(c.call("events.subscribe", {{"events", json::array()}})["error"]["code"], "INVALID_REQUEST");
+    CHECK_EQ(c.call("events.unsubscribe", {{"events", json::array()}})["error"]["code"], "INVALID_REQUEST");
     CHECK_EQ(c.call("events.subscribe", {{"events", {"bad pattern!"}}})["error"]["code"], "INVALID_REQUEST");
 
     auto job = c.call("diagnostics.getReport", json::object(), {}, std::string("report-1"));
@@ -186,7 +188,7 @@ TEST(jobs_and_events_flow) {
             CHECK(ids.insert(m["event_id"].get<std::string>()).second);
         }
     CHECK(c.events("game.started").empty());  // not subscribed
-    CHECK_EQ(c.call("events.unsubscribe")["result"]["subscriptions"].size(), 0u);
+    CHECK_EQ(c.call("events.unsubscribe")["result"]["subscribed"].size(), 0u);
 }
 
 TEST(platform_events_reach_subscribers) {

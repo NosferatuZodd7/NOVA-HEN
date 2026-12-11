@@ -1,14 +1,19 @@
-<p align="center"><img src="docs/assets/logo.png" alt="NOVA-HEN" width="160"></p>
+<p align="center"><img src="docs/assets/logo.png" alt="NOVA Runtime" width="160"></p>
 
-# NOVA-HEN
+# NOVA Runtime
 
-The console-side runtime of the NOVA ecosystem: a **NOVA Bridge** server (versioned JSON over WebSocket, contract in
+The NOVA services payload: the console-side runtime of the NOVA ecosystem. This repository keeps its original slug,
+`NOVA-HEN`, because pins, URLs and CI depend on it; "HEN" in that name is legacy.
+
+**The NOVA Runtime is not a homebrew enabler (HEN) or activator, and does not replace one.** It needs a console that
+is already in homebrew state, put there by any activator (GoldHEN, etaHEN, nexHEN or another). It does not require a
+particular activator, does not include one, and does not exploit anything.
+
+What it contains: a **NOVA Bridge** server (versioned JSON over WebSocket, contract in
 [NOVA-SDK `docs/PROTOCOL.md`](https://github.com/NosferatuZodd7/NOVA-SDK/blob/claude/nova-ecosystem-master-plan-9dn2dn/docs/PROTOCOL.md))
 and the services behind it — jobs, profiles, events, storage, telemetry, plugins, recovery — with PS4 and PS5 backends
-kept separate behind one platform interface.
-
-It does not exploit anything. It runs as homebrew on a console that is already jailbroken by other means, and
-complements GoldHEN, etaHEN or nexHEN instead of replacing them.
+kept separate behind one platform interface. It runs beside the activator's own services (FTP, installer, klog),
+not instead of them.
 
 ## Status
 
@@ -53,8 +58,8 @@ cmake --build build-ps5          # -> build-ps5/source/platform/ps5/nova-hen-ps5
 ```
 
 The same with `ps4` and `PS4_PAYLOAD_SDK`. SDK releases, versions and checksums are in
-[`docs/BASELINE_BUILDS.md`](docs/BASELINE_BUILDS.md). The payload is meant for a console that already runs a
-homebrew environment; it was never run on one. It keeps its data in `/data/nova`, listens on port 7710 on
+[`docs/BASELINE_BUILDS.md`](docs/BASELINE_BUILDS.md). The payload is meant for a console already in homebrew state
+(any activator); it was never run on one. The file names keep the legacy `nova-hen-` prefix. It keeps its data in `/data/nova`, listens on port 7710 on
 `127.0.0.1` unless `bridge.lan_enabled` is set in `/data/nova/config.json`, prints the pairing code on its
 standard output, and never grants `MANAGE_PLUGINS` or `ADMIN_OPERATIONS` (there is no console approval prompt).
 

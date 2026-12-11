@@ -135,7 +135,7 @@ public:
 class Hen final : public IHenProvider {
 public:
     Outcome<HenInfo> info() const override {
-        return Outcome<HenInfo>::ok({"nova", "NOVA-HEN (PS4 payload)", bridge::kBridgeVersion, {"bridge"}, false});
+        return Outcome<HenInfo>::ok({"nova", "NOVA Runtime (PS4 payload)", bridge::kBridgeVersion, {"bridge"}, false});
     }
 };
 

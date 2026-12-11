@@ -22,15 +22,16 @@ LLVM 18.1.8 (PS5) and are Apache-2.0 WITH LLVM-exception.
 
 The payload ELFs (`nova-hen-ps4.elf`, `nova-hen-ps5.elf`) statically link the
 SDK's libc and C++ runtimes, so a distributed ELF is a combined work under
-GPL-3.0 terms. NOVA-HEN is GPL-3.0-or-later, which fits. Whoever distributes an
-ELF must also offer the corresponding source: NOVA-HEN at that commit, the
+GPL-3.0 terms. The NOVA Runtime is GPL-3.0-or-later, which fits. Whoever distributes an
+ELF must also offer the corresponding source: this repository at that commit, the
 NOVA-SDK commit above, and the SDK tag above.
 
 ## Studied, not used
 
 nexHEN (GPL-3.0-or-later) was studied for architecture only (data layout,
-service ports, payload/plugin configuration). No nexHEN code is copied into
-NOVA-HEN.
+service ports, payload/plugin configuration), as one example of an activator.
+The NOVA Runtime does not depend on it or on any other activator, and no nexHEN
+code is copied into it.
 
 PlayStation, PS4 and PS5 are trademarks of Sony Interactive Entertainment. This
 project is not affiliated with or endorsed by Sony.

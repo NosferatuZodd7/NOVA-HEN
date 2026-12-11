@@ -1,19 +1,20 @@
-# NOVA-HEN security threat model
+# NOVA Runtime security threat model
 
 Scope: the NOVA Bridge server and the NOVA services behind it, protocol v1.0.
 Verification level of everything below: implemented and covered by automated
 tests on the Linux host build with a simulated platform. Nothing has been
 verified on a console.
 
-## What NOVA-HEN is not
+## What the NOVA Runtime is not
 
-NOVA-HEN runs as ordinary homebrew on a console where a homebrew environment is
-already active. It contains no exploit, kernel patch, privilege escalation,
+The NOVA Runtime (repository `NOVA-HEN`) is not a homebrew enabler or activator.
+It runs as an ordinary payload on a console already in homebrew state, by any
+activator, and depends on none in particular. It contains no exploit, kernel patch, privilege escalation,
 sandbox escape, DRM or licence bypass, key extraction, or arbitrary
 memory/process manipulation, and the public API has no shell, memory,
 process-control or arbitrary-path method. The console-side process therefore
-has whatever rights the hosting homebrew environment gives payloads; NOVA-HEN
-does not try to widen them.
+has whatever rights the activator gives payloads; the NOVA Runtime does not try
+to widen them.
 
 ## Assets
 
@@ -40,7 +41,8 @@ does not try to widen them.
 5. **Someone with the console in hand**: sees pairing codes, can approve scopes.
 
 Out of scope: attackers with kernel access on the console, attacks on the
-hosting homebrew environment, Remote Play traffic (separate transport).
+activator (whichever one put the console in homebrew state), Remote Play traffic
+(separate transport).
 
 ## No TLS in protocol v1 (accepted limitation)
 

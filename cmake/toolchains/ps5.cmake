@@ -1,8 +1,9 @@
 # PS5 build profile: ps5-payload-sdk (https://github.com/ps5-payload-dev/sdk,
 # binary release ps5-payload-sdk.zip). Set PS5_PAYLOAD_SDK to the unpacked SDK.
 #   cmake -S . -B build-ps5 -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/ps5.cmake
-# Produces nova-hen-ps5.elf, an ordinary payload for an already-running
-# homebrew environment. Build verified only; never run on hardware.
+# Produces nova-hen-ps5.elf (legacy file name), the NOVA Runtime payload for a
+# console already in homebrew state, by any activator. Build verified only;
+# never run on hardware.
 if(NOT PS5_PAYLOAD_SDK)
   set(PS5_PAYLOAD_SDK "$ENV{PS5_PAYLOAD_SDK}")
 endif()

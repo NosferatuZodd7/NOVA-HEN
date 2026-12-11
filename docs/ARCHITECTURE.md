@@ -1,9 +1,12 @@
-# NOVA-HEN architecture
+# NOVA Runtime architecture
 
-NOVA-HEN is the console-side runtime of the NOVA ecosystem. It runs as an ordinary
-homebrew payload on a console that is **already** running a homebrew environment
-(GoldHEN, etaHEN, nexHEN or similar). It does not contain or need exploits, kernel
-patches, privilege escalation, DRM or licence bypass, or keys of any kind.
+The NOVA Runtime (repository `NOVA-HEN`, a legacy name) is the console-side
+runtime of the NOVA ecosystem. It is not a homebrew enabler or activator and does
+not replace one. It runs as an ordinary payload on a console that is **already**
+in homebrew state, put there by any activator (GoldHEN, etaHEN, nexHEN or
+another); it depends on none of them and includes none. It does not contain or
+need exploits, kernel patches, privilege escalation, DRM or licence bypass, or
+keys of any kind.
 
 ## Layers
 
@@ -50,7 +53,7 @@ Rules that hold across the tree:
   platform name.
 - Envelopes, error codes, scopes, method table, JSON codec, SHA-256/HMAC, nonce
   and MAC helpers and the WebSocket codec come from NOVA-SDK's `nova::protocol`
-  library. NOVA-HEN does not reimplement them.
+  library. The NOVA Runtime does not reimplement them.
 
 ## Platform interfaces (`include/nova_hen/platform/interfaces.hpp`)
 
@@ -65,7 +68,7 @@ Rules that hold across the tree:
 | `ITelemetryProvider` | metrics with quality measured/estimated/unavailable |
 | `IUpdateProvider` | running version, request activation of a staged update |
 | `IRecoveryProvider` | whether the previous shutdown was clean |
-| `IHenProvider` | identity of the homebrew environment NOVA runs on |
+| `IHenProvider` | who provides the capabilities (legacy name). The console backends report the NOVA Runtime itself: public SDK headers offer no way to identify the activator |
 | `IEventSource` | platform events (`game.started`, ...) |
 | `INotifier` | console UI: pairing code, approval of privileged scopes |
 
@@ -100,7 +103,7 @@ wires the services, the Bridge and the transport on top of any `Platform`.
 ## Data directory
 
 All writes stay inside the NOVA data directory (host: `--data-dir`, console:
-`/data/nova`). NOVA never touches other homebrew environments' files.
+`/data/nova`). NOVA never touches the activator's or other payloads' files.
 
 ```
 config.json              versioned config (schema 2), atomic writes
@@ -118,7 +121,7 @@ updates/inbox|current|previous   update staging
 ## Result shapes
 
 PROTOCOL.md v1.0 does not fix every result shape and `protocol/schemas/` is still
-empty, so NOVA-HEN follows the NOVA-SDK client parser:
+empty, so the NOVA Runtime follows the NOVA-SDK client parser:
 
 - plain lists: `{"sessions": [...]}`, `{"plugins": [...]}`, `{"profiles": [...],
   "active": id}`, `{"notifications": [...]}`, `{"jobs": [...], "next_cursor"?}`,
@@ -147,7 +150,7 @@ Decided with NOVA-SDK (checked by its `nova-conformance` tool):
   `{"subscribed": [...]}`, the connection's patterns after the call;
   `events.unsubscribe` without `events` removes all.
 
-Where PROTOCOL.md is silent NOVA-HEN chose:
+Where PROTOCOL.md is silent the NOVA Runtime chose:
 
 - privileged scopes are confirmed on the console only after the pairing proof
   was verified, so unauthenticated peers cannot trigger approval prompts;

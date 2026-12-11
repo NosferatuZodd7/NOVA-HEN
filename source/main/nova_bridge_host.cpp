@@ -106,7 +106,7 @@ int main(int argc, char** argv) {
 #ifdef SIGPIPE
     std::signal(SIGPIPE, SIG_IGN);
 #endif
-    std::cout << "NOVA Bridge (host, SIMULATED platform) listening on port " << rt.value()->port() << " path /nova/v1"
+    std::cout << "NOVA Runtime (host, SIMULATED platform): Bridge listening on port " << rt.value()->port() << " path /nova/v1"
               << std::endl;
     while (!g_stop) std::this_thread::sleep_for(std::chrono::milliseconds(100));
     std::cout << "shutting down" << std::endl;

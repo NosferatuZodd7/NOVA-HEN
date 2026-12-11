@@ -1,8 +1,9 @@
 # PS4 build profile: ps4-payload-sdk (https://github.com/ps4-payload-dev/sdk,
 # binary release ps4-payload-sdk.zip). Set PS4_PAYLOAD_SDK to the unpacked SDK.
 #   cmake -S . -B build-ps4 -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/ps4.cmake
-# Produces nova-hen-ps4.elf, an ordinary payload for an already-running
-# homebrew environment. Build verified only; never run on hardware.
+# Produces nova-hen-ps4.elf (legacy file name), the NOVA Runtime payload for a
+# console already in homebrew state, by any activator. Build verified only;
+# never run on hardware.
 if(NOT PS4_PAYLOAD_SDK)
   set(PS4_PAYLOAD_SDK "$ENV{PS4_PAYLOAD_SDK}")
 endif()

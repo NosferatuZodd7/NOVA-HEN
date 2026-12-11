@@ -14,7 +14,7 @@ namespace P = nova::protocol;
 namespace nova::hen::bridge {
 
 namespace {
-const char* kNoRng = "secure random source unavailable: pairing and login are disabled until NOVA-HEN restarts with one";
+const char* kNoRng = "secure random source unavailable: pairing and login are disabled until the NOVA Runtime restarts with one";
 bool rng_works() {
     unsigned char b[32];
     return P::random_bytes(b, sizeof b);

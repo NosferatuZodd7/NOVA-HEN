@@ -1,10 +1,14 @@
 # Changelog
 
-All notable changes to NOVA-HEN. Versions follow SemVer independently of the
+All notable changes to the NOVA Runtime (repository `NOVA-HEN`). Versions follow SemVer independently of the
 protocol version.
 
 ## Unreleased
 
+- Docs and console messages present the product as the NOVA Runtime: not a
+  homebrew enabler or activator, running on a console already in homebrew state
+  by any activator, and depending on none. The repository slug `NOVA-HEN` and the
+  `nova-hen-*.elf` file names stay (legacy).
 - PS4 and PS5 payload builds (`nova-hen-ps4.elf`, `nova-hen-ps5.elf`) with the
   public ps4-payload-sdk v0.9 and ps5-payload-sdk v0.50 releases
   (`cmake/toolchains/ps4.cmake`, `ps5.cmake`); separate backends using only

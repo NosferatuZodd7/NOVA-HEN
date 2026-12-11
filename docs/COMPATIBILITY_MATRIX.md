@@ -22,7 +22,7 @@ The two consoles are tracked separately. Nothing about PS5 is inferred from PS4.
 
 ## Minimum capability set for OrbisLink and OrbisLinkTV (v1)
 
-What the apps need from a Bridge, and where NOVA-HEN stands. Capability ids are
+What the apps need from a Bridge, and where the NOVA Runtime stands. Capability ids are
 exactly the ids of the NOVA-SDK manifest (`system.getCapabilities`, also returned
 by `auth.login`); "—" means the protocol has no capability id for it (it is part
 of every v1 Bridge). Status words:
@@ -42,8 +42,8 @@ of every v1 Bridge). Status words:
 | Login, per-message MAC | — (`auth.login`) | implemented (host-sim) | build-only | build-only | `login.*`, `mac.*`, `seq.*` |
 | Capability manifest | `system.capabilities` | implemented (host-sim) | build-only | build-only | `capabilities.*` |
 | Console identity after login (`firmware`, `provider`, `compatibility`) | `system.info` | implemented (host-sim) | build-only; `firmware` absent (Unsupported), target `unlisted` | build-only; same | `system.info_full` |
-| Status panel: uptime, connections, LAN | `system.status` | implemented (host-sim) | build-only | build-only | HEN tests |
-| Health line | `system.health`, `diagnostics` | implemented (host-sim) | build-only | build-only | HEN tests |
+| Status panel: uptime, connections, LAN | `system.status` | implemented (host-sim) | build-only | build-only | this repository's tests |
+| Health line | `system.health`, `diagnostics` | implemented (host-sim) | build-only | build-only | this repository's tests |
 | Live updates | `events`, `events.system.health_changed`, `events.system.warning`, `events.device.connected`, `events.device.disconnected` | implemented (host-sim) | build-only | build-only | `events.*` |
 | Progress of long operations | `jobs`, `events.job.started` … `events.job.cancelled` | implemented (host-sim) | build-only | build-only | `jobs.*` |
 | Revoke a paired device from the app | `auth.devices` (`ADMIN_OPERATIONS`) | implemented (host-sim, simulated console approval) | build-only, never granted: no console approval prompt; delete the device from `/data/nova/devices.json` instead | same as PS4 | `auth.revoke_self` |
@@ -52,8 +52,10 @@ of every v1 Bridge). Status words:
 
 Install and rest mode: protocol v1 has no method for either, and the payload
 SDKs declare no public function for them. The apps keep their current paths: the
-homebrew environment's own installer (GoldHEN, etaHEN, nexHEN) for installs, and
-Remote Play for wake and rest mode. Remote Play never depends on the Bridge.
+installer of whichever activator the console runs (for example GoldHEN's,
+etaHEN's or nexHEN's) for installs, and Remote Play for wake and rest mode. Remote
+Play never depends on the Bridge, and the NOVA Runtime depends on no particular
+activator.
 
 Outside the minimum set (the apps may show them, but must not need them):
 `games.active`, `games.library`, `plugins.read`, `plugins.manage`,
@@ -77,7 +79,7 @@ call, so no Bridge (host or console) can offer it.
 Basis for the console column: the pinned payload SDKs (ps4-payload-sdk v0.9,
 ps5-payload-sdk v0.50) declare no `sce*` function in their public headers. Their
 console-specific headers are `klog.h` (write-only: `klog_printf`), `kernel.h`,
-`mdbg.h` and (PS5) `iommu.h`, which NOVA-HEN does not use (kernel and debugger
+`mdbg.h` and (PS5) `iommu.h`, which the NOVA Runtime does not use (kernel and debugger
 memory access), plus `authid.h`, `nid.h` and `payload.h`. Everything else is
 FreeBSD libc / POSIX.
 
@@ -129,13 +131,13 @@ NOVA-SDK and, for the consoles, a function declared in a public SDK header.
 | `INotifier` | callback; approver optional | pairing code on the payload's stdout; privileged scopes refused | same |
 
 "Unsupported" on a console means no function for it is declared in the
-payload SDK's public headers, or NOVA-HEN has not implemented it yet. It is
+payload SDK's public headers, or the NOVA Runtime has not implemented it yet. It is
 never replaced by made-up data.
 
 ## Console runtime facts (not verified on hardware)
 
-- Data directory `/data/nova`. NOVA-HEN does not read or write other homebrew
-  environments' files.
+- Data directory `/data/nova`. The NOVA Runtime does not read or write the
+  activator's or other payloads' files.
 - Port 7710, bound to `127.0.0.1` unless `bridge.lan_enabled` is `true` in
   `/data/nova/config.json`.
 - The pairing code is written to standard output; payload loaders usually send

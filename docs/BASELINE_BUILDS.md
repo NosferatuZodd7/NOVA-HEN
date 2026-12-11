@@ -56,8 +56,8 @@ and `limits.in_flight` (not observable black-box).
 
 ## Console payloads (cross-build only)
 
-NOVA-HEN builds as an ordinary payload ELF for a console that already runs a
-homebrew environment. The payload SDKs are the public binary releases:
+The NOVA Runtime builds as an ordinary payload ELF for a console already in
+homebrew state, by any activator. The payload SDKs are the public binary releases:
 
 | SDK | Release | sha256 of the zip |
 |---|---|---|
@@ -100,7 +100,7 @@ Level: **Build verified**. Not loaded, not run, not tested on any console.
   toolchain files export the SDK path to the environment for those checks.
 - The SDKs' static libc++ has `std::filesystem`, but the payload libc does not
   export `openat`, `unlinkat`, `fchmodat` and `pathconf`, so any use of it fails
-  to link. NOVA-HEN uses small POSIX helpers instead (`common/fs`), on every
+  to link. The NOVA Runtime uses small POSIX helpers instead (`common/fs`), on every
   platform.
 - The PS4 payload libc does not export `__xuname`, which `uname()` needs. The PS4
   backend reads `kern.ostype` / `kern.osrelease` with `sysctl`. The PS5 backend
@@ -118,9 +118,9 @@ Level: **Build verified**. Not loaded, not run, not tested on any console.
   Clang 21 or newer for its libc++ step; this host has Clang 18. It publishes no
   binary release. The per-console releases above were used instead.
 - The OpenOrbis PS4 toolchain (v0.5.4) was downloaded only to compare headers.
-  NOVA-HEN does not build with it.
+  The NOVA Runtime does not build with it.
 - The SDKs ship stub libraries for more system modules than their headers
-  declare. NOVA-HEN calls only functions declared in the SDKs' public headers
+  declare. The NOVA Runtime calls only functions declared in the SDKs' public headers
   (FreeBSD libc, POSIX), so anything that would need an undeclared function is
   reported as `Unsupported` (see `docs/COMPATIBILITY_MATRIX.md`). The SDKs'
   kernel memory helpers (`ps4/kernel.h`, `ps5/kernel.h`) are never used.

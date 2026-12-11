@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "nova_hen/bridge/capabilities.hpp"
+
+#include <nova/protocol/methods.hpp>
+
+namespace nova::hen::bridge {
+
+namespace P = nova::protocol;
+
+namespace {
+// Events NOVA itself emits on every platform.
+const char* kNovaEvents[] = {"hello",         "device.connected", "device.disconnected", "plugin.loaded",
+                             "plugin.failed", "system.warning",   "system.health_changed", "job.started",
+                             "job.progress",  "job.completed",    "job.failed",          "job.cancelled",
+                             "update.completed"};
+}  // namespace
+
+CapabilityRegistry::CapabilityRegistry(const Platform& platform) : platform_(platform) { refresh(); }
+
+void CapabilityRegistry::refresh() {
+    const std::string platform_id = platform_.info->platform_id();
+    auto hen = platform_.hen->info();
+    const std::string provider_id = hen ? hen.value().id : "unknown";
+
+    auto nova_owned = [&](const std::string& id, std::optional<P::Scope> scope) {
+        P::Capability c;
+        c.id = id;
+        c.supported = c.available = true;
+        c.permission_required = scope;
+        c.provider = "nova";
+        c.platforms = {platform_id};
+        return c;
+    };
+    auto from_provider = [&](const std::string& id, std::optional<P::Scope> scope, const ProviderSupport& s) {
+        P::Capability c = nova_owned(id, scope);
+        c.supported = s.supported;
+        c.available = s.supported && s.available;
+        c.provider = provider_id;
+        c.limitations = s.limitations;
+        return c;
+    };
+
+    std::vector<P::Capability> caps;
+    std::vector<std::string> seen;
+    for (const auto& m : P::all_methods()) {
+        const std::string id(m.capability);
+        if (id.empty() || std::find(seen.begin(), seen.end(), id) != seen.end()) continue;
+        seen.push_back(id);
+        if (id == "games.active" || id == "games.library") {
+            caps.push_back(from_provider(id, m.scope, platform_.games->support()));
+        } else if (id == "plugins.read" || id == "plugins.manage") {
+            caps.push_back(from_provider(id, m.scope, platform_.plugins->support()));
+        } else if (id == "telemetry.metrics") {
+            // NOVA's own metrics are always measured; provider metrics are optional.
+            P::Capability c = nova_owned(id, m.scope);
+            auto s = platform_.telemetry->support();
+            if (!s.supported) c.limitations.push_back("provider metrics unsupported; NOVA metrics only");
+            else if (!s.available) c.limitations.push_back("provider metrics currently unavailable");
+            for (auto& l : s.limitations) c.limitations.push_back(l);
+            caps.push_back(c);
+        } else {
+            caps.push_back(nova_owned(id, m.scope));
+        }
+    }
+    const auto platform_events = platform_.events->supported_events();
+    for (auto name : P::all_event_names()) {
+        const std::string id = "events." + std::string(name);
+        bool nova_ev = std::find_if(std::begin(kNovaEvents), std::end(kNovaEvents),
+                                    [&](const char* n) { return name == n; }) != std::end(kNovaEvents);
+        bool plat_ev = std::find(platform_events.begin(), platform_events.end(), std::string(name)) != platform_events.end();
+        P::Capability c = nova_owned(id, P::Scope::ReadSystem);
+        c.supported = c.available = nova_ev || plat_ev;
+        c.provider = nova_ev ? "nova" : provider_id;
+        caps.push_back(c);
+    }
+    std::lock_guard<std::mutex> lk(mu_);
+    caps_ = std::move(caps);
+}
+
+std::optional<P::Capability> CapabilityRegistry::find(const std::string& id) const {
+    std::lock_guard<std::mutex> lk(mu_);
+    for (const auto& c : caps_)
+        if (c.id == id) return c;
+    return std::nullopt;
+}
+
+nlohmann::json CapabilityRegistry::manifest(P::ScopeSet granted) const {
+    std::lock_guard<std::mutex> lk(mu_);
+    nlohmann::json arr = nlohmann::json::array();
+    for (auto c : caps_) {
+        c.granted = !c.permission_required || granted.has(*c.permission_required);
+        arr.push_back(P::to_json(c));
+    }
+    return arr;
+}
+
+}  // namespace nova::hen::bridge

@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// nova-bridge-host: runs the real NOVA Bridge on Linux with the SIMULATED host
+// platform. For development and for contract tests of other repositories.
+#include <atomic>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <iostream>
+#include <string>
+#include <thread>
+
+#include "nova_hen/platform/host_platform.hpp"
+#include "nova_hen/runtime.hpp"
+
+namespace {
+std::atomic<bool> g_stop{false};
+void on_signal(int) { g_stop = true; }
+
+void usage() {
+    std::puts(
+        "usage: nova-bridge-host [--port N] [--data-dir DIR] [--lan] [--fixtures FILE]\n"
+        "                        [--approve-elevated] [--verbose]\n"
+        "  --port N            TCP port (default from config, 7710; 0 = ephemeral)\n"
+        "  --data-dir DIR      NOVA data directory (default ./nova-data)\n"
+        "  --lan               listen on the LAN address from config instead of 127.0.0.1\n"
+        "                      (no TLS in protocol v1: only on a trusted network)\n"
+        "  --fixtures FILE     host platform fixture (JSON); default: built-in minimal fixture\n"
+        "  --approve-elevated  simulate console approval of MANAGE_PLUGINS/ADMIN_OPERATIONS\n"
+        "                      during pairing (development only; default: deny)\n"
+        "  --verbose           echo logs to stderr\n"
+        "The pairing code is printed to stdout. Everything platform-side is simulated.");
+}
+}  // namespace
+
+int main(int argc, char** argv) {
+    using namespace nova::hen;
+    RuntimeOptions ro;
+    ro.data_dir = "nova-data";
+    host::HostOptions ho;
+    bool approve = false;
+    for (int i = 1; i < argc; ++i) {
+        std::string a = argv[i];
+        auto next = [&]() -> std::string {
+            if (i + 1 >= argc) {
+                std::fprintf(stderr, "missing value for %s\n", a.c_str());
+                std::exit(2);
+            }
+            return argv[++i];
+        };
+        if (a == "--port") {
+            std::string v = next();
+            char* end = nullptr;
+            long p = std::strtol(v.c_str(), &end, 10);
+            if (!end || *end || p < 0 || p > 65535) {
+                std::fprintf(stderr, "invalid port %s\n", v.c_str());
+                return 2;
+            }
+            ro.port = static_cast<int>(p);
+        } else if (a == "--data-dir") {
+            ro.data_dir = next();
+        } else if (a == "--lan") {
+            ro.lan_enabled = true;
+        } else if (a == "--fixtures") {
+            ho.fixture_path = next();
+        } else if (a == "--approve-elevated") {
+            approve = true;
+        } else if (a == "--verbose") {
+            ro.echo_logs = true;
+        } else if (a == "--help" || a == "-h") {
+            usage();
+            return 0;
+        } else {
+            std::fprintf(stderr, "unknown argument %s\n", a.c_str());
+            usage();
+            return 2;
+        }
+    }
+    ho.data_dir = std::filesystem::absolute(ro.data_dir).string();
+    ho.on_pairing_code = [](const std::string& client, const std::string& code) {
+        std::cout << "PAIRING CODE for '" << client << "': " << code << std::endl;
+    };
+    if (approve)
+        ho.approve_elevated = [](const std::string& client, const std::vector<std::string>&) {
+            std::cout << "SIMULATED console approval of elevated scopes for '" << client << "'" << std::endl;
+            return true;
+        };
+
+    auto platform = host::make_host_platform(ho);
+    if (!platform) {
+        std::fprintf(stderr, "host platform: %s\n", platform.message().c_str());
+        return 1;
+    }
+    auto rt = Runtime::create(std::move(platform.value()), ro);
+    if (!rt) {
+        std::fprintf(stderr, "runtime: %s\n", rt.message().c_str());
+        return 1;
+    }
+    Status s = rt.value()->start_server();
+    if (!s) {
+        std::fprintf(stderr, "bridge: %s\n", s.message().c_str());
+        return 1;
+    }
+    std::signal(SIGINT, on_signal);
+    std::signal(SIGTERM, on_signal);
+#ifdef SIGPIPE
+    std::signal(SIGPIPE, SIG_IGN);
+#endif
+    std::cout << "NOVA Bridge (host, SIMULATED platform) listening on port " << rt.value()->port() << " path /nova/v1"
+              << std::endl;
+    while (!g_stop) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    std::cout << "shutting down" << std::endl;
+    rt.value()->stop();
+    return 0;
+}

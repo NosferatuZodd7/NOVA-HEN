@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Business handlers for every non-auth method of PROTOCOL.md §6. Scope and
+// capability gating already happened in Bridge::on_text.
+#include <nova/protocol/methods.hpp>
+#include <nova/protocol/version.hpp>
+
+#include "nova_hen/bridge/bridge.hpp"
+
+using nlohmann::json;
+namespace P = nova::protocol;
+
+namespace nova::hen::bridge {
+
+namespace {
+
+json job_result(Outcome<Job> j) { return job_to_json(unwrap(std::move(j))); }
+
+json paginate(const json& all, const Params& p) {
+    std::size_t start = 0;
+    if (auto c = p.opt_str("cursor", 32)) {
+        try {
+            start = std::stoul(*c);
+        } catch (...) {
+            Params::invalid("params.cursor is not a valid cursor");
+        }
+    }
+    const std::size_t limit = p.limit();
+    json items = json::array();
+    for (std::size_t i = start; i < all.size() && items.size() < limit; ++i) items.push_back(all[i]);
+    json out = {{"items", items}};
+    if (start + limit < all.size()) out["next_cursor"] = std::to_string(start + limit);
+    return out;
+}
+
+}  // namespace
+
+void register_handlers(Bridge& b) {
+    auto& d = b.d_;
+    auto& rpc = b.rpc_;
+
+    // ---- jobs backing job-returning methods
+    d.jobs.register_kind("plugins.setEnabled", [&d](JobContext& ctx) -> Outcome<json> {
+        ctx.progress(0.5, "persist");
+        Status s = d.plugins.set_enabled(ctx.params().value("id", ""), ctx.params().value("enabled", false));
+        if (!s) return Outcome<json>::from(s);
+        return Outcome<json>::ok({{"id", ctx.params()["id"]}, {"enabled", ctx.params()["enabled"]}, {"effective", "next_load"}});
+    }, /*recoverable=*/true);
+    d.jobs.register_kind("diagnostics.report", [&d](JobContext& ctx) { return d.diagnostics.write_report(ctx); });
+
+    // ---- auth.devices (ADMIN_OPERATIONS)
+    rpc.add("auth.devices.list", [&b](RpcContext&, const Params&) {
+        json arr = json::array();
+        for (const auto& dev : b.auth_.devices())
+            arr.push_back({{"device_id", dev.device_id},
+                           {"client_name", dev.client_name},
+                           {"client_kind", std::string(P::to_string(dev.kind))},
+                           {"granted_scopes", dev.scopes.to_strings()},
+                           {"paired_at", iso8601(dev.created_ms)},
+                           {"last_seen_at", iso8601(dev.last_seen_ms)},
+                           {"revoked", dev.revoked}});
+        return json{{"devices", arr}};
+    });
+    rpc.add("auth.devices.revoke", [&b](RpcContext&, const Params& p) {
+        if (!b.auth_.revoke(p.str("device_id", 64))) throw RpcError(ErrorCode::NotFound, "no such device");
+        return json{{"revoked", true}};
+    });
+
+    // ---- system
+    rpc.add("system.getInfo", [&d](RpcContext& ctx, const Params&) {
+        json out = {{"bridge_version", kBridgeVersion},
+                    {"protocol_version", std::string(P::kProtocolVersion)},
+                    {"platform", d.platform.info->platform_id()}};
+        if (!ctx.authenticated) return out;  // reduced pre-login answer
+        auto fw = d.platform.info->firmware_version();
+        if (fw) out["firmware"] = fw.value();
+        out["provider"] = {{"id", d.compat.provider.id}, {"name", d.compat.provider.name}, {"version", d.compat.provider.version}};
+        out["compatibility"] = to_json(d.compat);
+        return out;
+    });
+    rpc.add("system.getStatus", [&b, &d](RpcContext&, const Params&) {
+        return json{{"uptime_ms", d.clock.mono_ms() - b.started_mono_},
+                    {"connections", b.connection_count()},
+                    {"lan_enabled", d.lan_enabled}};
+    });
+    rpc.add("system.getCapabilities", [&b](RpcContext& ctx, const Params&) {
+        return json{{"capabilities", b.caps_.manifest(ctx.scopes)}};
+    });
+    rpc.add("system.getHealth", [&d](RpcContext&, const Params&) { return d.diagnostics.health(); });
+
+    // ---- games
+    rpc.add("games.getActive", [&d](RpcContext&, const Params&) { return unwrap(d.games.active()); });
+    rpc.add("games.getLibrary", [&d](RpcContext&, const Params& p) {
+        auto cursor = p.opt_str("cursor", 32);
+        return unwrap(d.games.library(cursor.value_or(""), p.limit()));
+    });
+
+    // ---- sessions (Bridge client sessions, metadata only)
+    rpc.add("sessions.list", [&b](RpcContext&, const Params&) { return json{{"sessions", b.sessions_json(0)}}; });
+    rpc.add("sessions.getActive", [&b](RpcContext& ctx, const Params&) {
+        json arr = b.sessions_json(ctx.conn_id);
+        if (arr.empty()) throw RpcError(ErrorCode::NotFound, "session gone");
+        return arr[0];
+    });
+
+    // ---- plugins
+    auto plugin_json = [](const PluginRecord& r) {
+        json j = PluginManager::to_json(r);
+        j["loaded"] = r.last_result == "loaded";
+        return j;
+    };
+    rpc.add("plugins.list", [&d, plugin_json](RpcContext&, const Params&) {
+        json arr = json::array();
+        for (const auto& r : d.plugins.list()) arr.push_back(plugin_json(r));
+        return json{{"plugins", arr}};
+    });
+    rpc.add("plugins.getInfo", [&d, plugin_json](RpcContext&, const Params& p) {
+        auto r = d.plugins.get(p.str("id", 128));
+        if (!r) throw RpcError(ErrorCode::NotFound, r.message());
+        return plugin_json(r.value());
+    });
+    rpc.add("plugins.getHealth", [&d](RpcContext&, const Params& p) {
+        auto r = d.plugins.get(p.str("id", 128));
+        if (!r) throw RpcError(ErrorCode::NotFound, r.message());
+        json h = PluginManager::health_json(r.value());
+        const std::string st = h["status"];
+        return json{{"status", st == "ok" ? "ok" : st == "failing" ? "degraded" : "failing"},
+                    {"checks", {{{"id", "plugin.load"}, {"status", st == "ok" ? "ok" : "failing"}, {"message", h["last_result"]}}}},
+                    {"plugin", h}};
+    });
+    rpc.add("plugins.setEnabled", [&d](RpcContext& ctx, const Params& p) {
+        std::string id = p.str("id", 128);
+        bool enabled = p.boolean("enabled");
+        if (!d.plugins.get(id)) throw RpcError(ErrorCode::NotFound, "no plugin " + id);
+        return job_result(d.jobs.submit("plugins.setEnabled", {{"id", id}, {"enabled", enabled}},
+                                        ctx.request->idempotency_key.value_or("")));
+    });
+
+    // ---- telemetry
+    rpc.add("telemetry.getMetrics", [&d](RpcContext&, const Params&) {
+        json arr = json::array();
+        for (const auto& m : d.telemetry.metrics()) arr.push_back(TelemetryService::to_json(m));
+        return json{{"metrics", arr}};
+    });
+
+    // ---- profiles
+    auto profile_json = [&d](const Profile& pr) {
+        return json{{"id", pr.id}, {"name", pr.name}, {"description", pr.description},
+                    {"settings", pr.settings}, {"active", pr.id == d.profiles.active()}};
+    };
+    rpc.add("profiles.list", [&d, profile_json](RpcContext&, const Params&) {
+        json arr = json::array();
+        for (const auto& pr : d.profiles.list()) arr.push_back(profile_json(pr));
+        return json{{"profiles", arr}, {"active", d.profiles.active()}};
+    });
+    rpc.add("profiles.get", [&d, profile_json](RpcContext&, const Params& p) {
+        auto pr = d.profiles.get(p.str("id", 64));
+        if (!pr) throw RpcError(ErrorCode::NotFound, pr.message());
+        return profile_json(pr.value());
+    });
+    rpc.add("profiles.apply", [&d](RpcContext&, const Params& p) {
+        std::string id = p.str("id", 64);
+        if (!d.profiles.get(id)) throw RpcError(ErrorCode::NotFound, "no profile " + id);
+        unwrap(d.profiles.apply(id));
+        return json{{"active", id}};
+    });
+    rpc.add("profiles.reset", [&d](RpcContext&, const Params&) {
+        unwrap(d.profiles.reset());
+        return json{{"active", "default"}};
+    });
+
+    // ---- diagnostics
+    rpc.add("diagnostics.getHealth", [&d](RpcContext&, const Params&) { return d.diagnostics.health(); });
+    rpc.add("diagnostics.getLogs", [&d](RpcContext&, const Params& p) {
+        LogLevel min = LogLevel::Trace;
+        if (auto l = p.opt_str("level", 8)) {
+            auto parsed = parse_log_level(*l);
+            if (!parsed) Params::invalid("params.level must be trace|debug|info|warn|error");
+            min = *parsed;
+        }
+        return d.diagnostics.logs(p.opt_str("cursor", 32).value_or(""), p.limit(), min);
+    });
+    rpc.add("diagnostics.getReport", [&d](RpcContext& ctx, const Params&) {
+        return job_result(d.jobs.submit("diagnostics.report", json::object(), ctx.request->idempotency_key.value_or("")));
+    });
+
+    // ---- notifications
+    rpc.add("notifications.list", [&b](RpcContext&, const Params&) {
+        json arr = json::array();
+        for (const auto& n : b.notifications())
+            arr.push_back({{"id", n.id}, {"ts", iso8601(n.ts_ms)}, {"level", n.level}, {"title", n.title},
+                           {"message", n.message}, {"acknowledged", n.acknowledged}});
+        return json{{"notifications", arr}};
+    });
+    rpc.add("notifications.acknowledge", [&b](RpcContext&, const Params& p) {
+        const std::string id = p.str("id", 64);
+        std::lock_guard<std::mutex> lk(b.notes_mu_);
+        for (auto& n : b.notes_)
+            if (n.id == id) {
+                n.acknowledged = true;
+                return json{{"acknowledged", true}};
+            }
+        throw RpcError(ErrorCode::NotFound, "no such notification");
+    });
+
+    // ---- events
+    rpc.add("events.subscribe", [&b](RpcContext& ctx, const Params& p) {
+        auto patterns = p.str_array("events", 32, 64, true);
+        for (auto& pat : patterns)
+            if (!P::is_valid_event_pattern(pat)) Params::invalid("invalid event pattern: " + pat);
+        return b.update_subscriptions(ctx.conn_id, patterns, true);
+    });
+    rpc.add("events.unsubscribe", [&b](RpcContext& ctx, const Params& p) {
+        return b.update_subscriptions(ctx.conn_id, p.str_array("events", 64, 64, false), false);
+    });
+
+    // ---- jobs
+    rpc.add("jobs.get", [&d](RpcContext&, const Params& p) {
+        auto j = d.jobs.get(p.str("job_id", 64));
+        if (!j) throw RpcError(ErrorCode::NotFound, "no such job");
+        return job_to_json(*j);
+    });
+    rpc.add("jobs.list", [&d](RpcContext&, const Params& p) {
+        json all = json::array();
+        for (const auto& j : d.jobs.list()) all.push_back(job_to_json(j));
+        json page = paginate(all, p);
+        json out = {{"jobs", page["items"]}};
+        if (page.contains("next_cursor")) out["next_cursor"] = page["next_cursor"];
+        return out;
+    });
+    rpc.add("jobs.cancel", [&d](RpcContext&, const Params& p) {
+        const std::string id = p.str("job_id", 64);
+        switch (d.jobs.cancel(id)) {
+            case CancelResult::NotFound: throw RpcError(ErrorCode::NotFound, "no such job");
+            case CancelResult::AlreadyFinished: throw RpcError(ErrorCode::Conflict, "job already finished");
+            default: break;
+        }
+        return job_to_json(*d.jobs.get(id));
+    });
+}
+
+}  // namespace nova::hen::bridge

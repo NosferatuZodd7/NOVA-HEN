@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Contract test: the real nova-sdk C++ client against the real NOVA Bridge
+// over loopback TCP: pairing -> login -> capabilities -> jobs -> events.
+// Exits 77 (ctest SKIP) when nova-sdk did not provide nova::client.
+#include <cstdio>
+
+#ifndef NOVA_HEN_HAVE_SDK_CLIENT
+int main() {
+    std::puts("SKIP: nova-sdk nova::client target not available; integration test not built");
+    return 77;
+}
+#else
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+
+#include <nova/client.hpp>
+
+#include "nova_hen_test.hpp"
+#include "test_support.hpp"
+
+using namespace std::chrono_literals;
+
+TEST(sdk_client_pair_login_capabilities_jobs_events) {
+    nht::Env env;
+    env.approve = true;
+    REQUIRE(env.rt != nullptr);
+    nova::hen::bridge::BridgeServer server(env.bridge(), env.rt->log(), {"127.0.0.1", 0, 8, 2000});
+    REQUIRE(server.start().is_ok());
+
+    nova::Client client;
+    nova::ConnectionOptions opts;
+    opts.endpoint.port = server.port();
+    opts.client_name = "integration-test";
+    opts.client_kind = nova::ClientKind::Desktop;
+    opts.reconnect.enabled = false;
+    auto connected = client.connect(opts);
+    REQUIRE(connected.ok());
+    REQUIRE(client.hello().has_value());
+    CHECK_EQ(client.hello()->provider, "host-sim");
+
+    // Pre-login: reduced system.getInfo only.
+    auto pre = client.system().get_info().get();
+    REQUIRE(pre.ok());
+    CHECK(!pre->firmware.has_value());
+
+    auto ticket = client.pair_begin("integration-test", nova::ClientKind::Desktop,
+                                    nova::ScopeSet{nova::protocol::Scope::ReadSystem, nova::protocol::Scope::ReadDiagnostics,
+                                                   nova::protocol::Scope::ManageJobs, nova::protocol::Scope::ReadTelemetry})
+                      .get();
+    REQUIRE(ticket.ok());
+    auto paired = client.pair_complete(*ticket, env.last_code).get();
+    REQUIRE(paired.ok());
+    CHECK(paired->granted_scopes.has(nova::protocol::Scope::ManageJobs));
+
+    auto login = client.login(paired->credentials).get();
+    REQUIRE(login.ok());
+    CHECK(!login->capabilities.empty());
+
+    auto caps = client.system().get_capabilities().get();
+    REQUIRE(caps.ok());
+    bool found_jobs = false;
+    for (auto& c : *caps) found_jobs = found_jobs || (c.id == "jobs" && c.supported && c.granted);
+    CHECK(found_jobs);
+    auto info = client.system().get_info().get();
+    REQUIRE(info.ok());
+    CHECK_EQ(info->platform, "host");
+    CHECK(info->provider.has_value());
+
+    std::mutex mu;
+    std::condition_variable cv;
+    std::string completed_id;
+    auto sub = client.subscribe({"job.*"}, [&](const nova::EventMessage& e) {
+        if (e.name != "job.completed") return;
+        std::lock_guard<std::mutex> lk(mu);
+        completed_id = e.correlation_id.value_or("");
+        cv.notify_all();
+    }).get();
+    REQUIRE(sub.ok());
+
+    auto job = client.diagnostics().get_report().get();
+    REQUIRE(job.ok());
+    {
+        std::unique_lock<std::mutex> lk(mu);
+        cv.wait_for(lk, 5s, [&] { return !completed_id.empty(); });
+    }
+    CHECK_EQ(completed_id, job->job_id);
+    auto fetched = client.jobs().get(job->job_id).get();
+    REQUIRE(fetched.ok());
+    CHECK(fetched->state == nova::protocol::JobState::Completed);
+    auto jobs = client.jobs().list().get();
+    CHECK(jobs.ok() && !jobs->empty());
+    auto lib = client.games().get_library().get();  // READ_LIBRARY was not requested
+    CHECK(!lib.ok() && lib.code() == nova::ErrorCode::PermissionDenied);
+    auto health = client.system().get_health().get();
+    CHECK(health.ok());
+    auto metrics = client.telemetry().get_metrics().get();
+    CHECK(metrics.ok() && metrics->size() >= 2);
+
+    client.disconnect();
+    server.stop();
+}
+
+NHT_MAIN()
+#endif

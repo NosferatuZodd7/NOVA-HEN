@@ -1,0 +1,336 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SIMULATED platform. Each provider answers from its fixture section:
+// {"supported": false} -> Unsupported, {"available": false} -> Unavailable,
+// {"error": "..."} -> BackendError. Nothing here is console behaviour.
+#include "nova_hen/platform/host_platform.hpp"
+
+#include <filesystem>
+#include <mutex>
+
+#include "nova_hen/common/fs.hpp"
+#include "nova_hen/core/clock.hpp"
+
+using nlohmann::json;
+
+namespace nova::hen::host {
+
+namespace {
+
+const char* kBuiltinFixture = R"({
+  "fixture_version": 1,
+  "platform": {"firmware": "simulated", "model": "host-simulator", "os_release": "host"},
+  "hen": {"id": "host-sim", "name": "Simulated homebrew environment", "version": "0.0.0", "features": []},
+  "games": {"supported": true, "active": null, "library": []},
+  "processes": {"supported": false},
+  "plugins": {"supported": true, "items": []},
+  "storage": {"supported": true, "roots": [{"id": "nova-data", "path": "${DATA_DIR}", "writable": true}]},
+  "capture": {"supported": false},
+  "telemetry": {"supported": true, "metrics": []},
+  "updates": {"supported": true, "running_version": "0.1.0", "activation": "unsupported"},
+  "recovery": {"supported": true, "previous_shutdown_clean": true},
+  "events": []
+})";
+
+struct Section {
+    json j;
+    ProviderSupport support() const {
+        ProviderSupport s;
+        s.supported = j.value("supported", false);
+        s.available = s.supported && j.value("available", true) && !j.contains("error");
+        s.limitations.push_back("simulated (host fixture)");
+        if (j.contains("limitations") && j["limitations"].is_array())
+            for (auto& l : j["limitations"])
+                if (l.is_string()) s.limitations.push_back(l);
+        return s;
+    }
+    // Shared gate: Unsupported / Unavailable / BackendError before any data is returned.
+    template <class T>
+    std::optional<Outcome<T>> gate() const {
+        if (!j.value("supported", false)) return Outcome<T>::unsupported();
+        if (j.contains("error")) return Outcome<T>::backend_error(j["error"].is_string() ? j["error"].get<std::string>() : "simulated error");
+        if (!j.value("available", true)) return Outcome<T>::unavailable("simulated: not available");
+        return std::nullopt;
+    }
+};
+
+GameInfo game_from(const json& g) {
+    return {g.value("title_id", ""), g.value("name", ""), g.value("started_at_ms", std::int64_t{0})};
+}
+
+class HostInfo final : public IPlatformInfo {
+public:
+    explicit HostInfo(json j) : j_(std::move(j)) {}
+    std::string platform_id() const override { return "host"; }
+    Outcome<std::string> firmware_version() const override { return field("firmware"); }
+    Outcome<std::string> model() const override { return field("model"); }
+    Outcome<std::string> os_release() const override { return field("os_release"); }
+
+private:
+    Outcome<std::string> field(const char* k) const {
+        if (!j_.contains(k) || !j_[k].is_string()) return Outcome<std::string>::unsupported();
+        return Outcome<std::string>::ok(j_[k].get<std::string>());
+    }
+    json j_;
+};
+
+class HostGames final : public IGameContextProvider {
+public:
+    explicit HostGames(json j) : s_{std::move(j)} {}
+    ProviderSupport support() const override { return s_.support(); }
+    Outcome<std::optional<GameInfo>> active_game() const override {
+        if (auto g = s_.gate<std::optional<GameInfo>>()) return *g;
+        const json& a = s_.j.value("active", json());
+        return Outcome<std::optional<GameInfo>>::ok(a.is_object() ? std::optional<GameInfo>(game_from(a)) : std::nullopt);
+    }
+    Outcome<std::vector<GameInfo>> library() const override {
+        if (auto g = s_.gate<std::vector<GameInfo>>()) return *g;
+        std::vector<GameInfo> out;
+        for (auto& e : s_.j.value("library", json::array())) out.push_back(game_from(e));
+        return Outcome<std::vector<GameInfo>>::ok(out);
+    }
+
+private:
+    Section s_;
+};
+
+class HostProcesses final : public IProcessObserver {
+public:
+    explicit HostProcesses(json j) : s_{std::move(j)} {}
+    ProviderSupport support() const override { return s_.support(); }
+    Outcome<std::vector<ProcessInfo>> list_processes() const override {
+        if (auto g = s_.gate<std::vector<ProcessInfo>>()) return *g;
+        std::vector<ProcessInfo> out;
+        for (auto& e : s_.j.value("items", json::array()))
+            out.push_back({e.value("pid", std::int64_t{0}), e.value("name", ""), e.value("title_id", "")});
+        return Outcome<std::vector<ProcessInfo>>::ok(out);
+    }
+
+private:
+    Section s_;
+};
+
+class HostPlugins final : public IPluginProvider {
+public:
+    explicit HostPlugins(json j) : s_{std::move(j)} {}
+    ProviderSupport support() const override { return s_.support(); }
+    Outcome<std::vector<PluginDescriptor>> discover() const override {
+        if (auto g = s_.gate<std::vector<PluginDescriptor>>()) return *g;
+        std::vector<PluginDescriptor> out;
+        for (auto& e : s_.j.value("items", json::array()))
+            out.push_back({e.value("id", ""), e.value("name", ""), e.value("version", ""), e.value("api_version", "1")});
+        return Outcome<std::vector<PluginDescriptor>>::ok(out);
+    }
+    Status load(const std::string& id) override {
+        if (auto g = s_.gate<Unit>()) return *g;
+        for (auto& e : s_.j.value("items", json::array()))
+            if (e.value("id", "") == id)
+                return e.value("load", "ok") == "ok" ? ok_status()
+                                                     : Status::backend_error("simulated load failure: " + e.value("load", ""));
+        return Status::unavailable("unknown plugin");
+    }
+
+private:
+    Section s_;
+};
+
+class HostStorage final : public IStorageProvider {
+public:
+    HostStorage(json j, const std::string& data_dir) : s_{std::move(j)} {
+        for (auto& r : s_.j.value("roots", json::array())) {
+            std::string path = r.value("path", "");
+            auto pos = path.find("${DATA_DIR}");
+            if (pos != std::string::npos) path.replace(pos, 11, data_dir);
+            if (!path.empty() && path.front() == '/') roots_.push_back({r.value("id", ""), path, r.value("writable", false)});
+        }
+    }
+    ProviderSupport support() const override { return s_.support(); }
+    std::vector<StorageRoot> roots() const override { return s_.support().supported ? roots_ : std::vector<StorageRoot>{}; }
+    Outcome<std::uint64_t> free_bytes(const std::string& root_id) const override {
+        if (auto g = s_.gate<std::uint64_t>()) return *g;
+        for (auto& r : roots_)
+            if (r.id == root_id) {
+                std::error_code ec;
+                auto sp = std::filesystem::space(r.path, ec);
+                if (ec) return Outcome<std::uint64_t>::unavailable(ec.message());
+                return Outcome<std::uint64_t>::ok(sp.available);
+            }
+        return Outcome<std::uint64_t>::denied("root not allow-listed");
+    }
+
+private:
+    Section s_;
+    std::vector<StorageRoot> roots_;
+};
+
+class HostCapture final : public ICaptureProvider {
+public:
+    explicit HostCapture(json j) : s_{std::move(j)} {}
+    ProviderSupport support() const override { return s_.support(); }
+    Outcome<std::string> capture_screenshot() override {
+        if (auto g = s_.gate<std::string>()) return *g;
+        return Outcome<std::string>::unsupported("host simulator has no screen to capture");
+    }
+
+private:
+    Section s_;
+};
+
+class HostTelemetry final : public ITelemetryProvider {
+public:
+    HostTelemetry(json j, const SystemClock& clock) : s_{std::move(j)}, clock_(clock) {}
+    ProviderSupport support() const override { return s_.support(); }
+    Outcome<std::vector<Metric>> sample() const override {
+        if (auto g = s_.gate<std::vector<Metric>>()) return *g;
+        std::vector<Metric> out;
+        for (auto& e : s_.j.value("metrics", json::array())) {
+            Metric m;
+            m.id = e.value("id", "");
+            m.unit = e.value("unit", "");
+            m.ts_ms = clock_.wall_ms();
+            std::string q = e.value("quality", "estimated");
+            // A fixture value is never a measurement of real hardware.
+            m.quality = q == "unavailable" ? MetricQuality::Unavailable : MetricQuality::Estimated;
+            if (m.quality != MetricQuality::Unavailable && e.contains("value") && e["value"].is_number()) m.value = e["value"].get<double>();
+            m.source = "host-fixture";
+            out.push_back(m);
+        }
+        return Outcome<std::vector<Metric>>::ok(out);
+    }
+
+private:
+    Section s_;
+    const SystemClock& clock_;
+};
+
+class HostUpdates final : public IUpdateProvider {
+public:
+    explicit HostUpdates(json j) : s_{std::move(j)} {}
+    ProviderSupport support() const override { return s_.support(); }
+    Outcome<std::string> running_version() const override {
+        if (auto g = s_.gate<std::string>()) return *g;
+        return Outcome<std::string>::ok(s_.j.value("running_version", "0.0.0"));
+    }
+    Status request_activation() override {
+        if (auto g = s_.gate<Unit>()) return *g;
+        const std::string a = s_.j.value("activation", "unsupported");
+        if (a == "ok") return ok_status();
+        if (a == "unavailable") return Status::unavailable("simulated: restart not possible now");
+        return Status::unsupported("host simulator cannot restart NOVA");
+    }
+
+private:
+    Section s_;
+};
+
+class HostRecovery final : public IRecoveryProvider {
+public:
+    explicit HostRecovery(json j) : s_{std::move(j)} {}
+    ProviderSupport support() const override { return s_.support(); }
+    Outcome<bool> previous_shutdown_clean() const override {
+        if (auto g = s_.gate<bool>()) return *g;
+        return Outcome<bool>::ok(s_.j.value("previous_shutdown_clean", true));
+    }
+
+private:
+    Section s_;
+};
+
+class HostHen final : public IHenProvider {
+public:
+    explicit HostHen(json j) : j_(std::move(j)) {}
+    Outcome<HenInfo> info() const override {
+        if (!j_.is_object()) return Outcome<HenInfo>::unsupported();
+        HenInfo h{j_.value("id", "host-sim"), j_.value("name", "Simulated"), j_.value("version", "0.0.0"), {}, true};
+        for (auto& f : j_.value("features", json::array()))
+            if (f.is_string()) h.features.push_back(f);
+        return Outcome<HenInfo>::ok(h);
+    }
+
+private:
+    json j_;
+};
+
+class HostEvents final : public IEventSource {
+public:
+    explicit HostEvents(json j) {
+        for (auto& e : j)
+            if (e.is_string()) names_.push_back(e);
+    }
+    std::vector<std::string> supported_events() const override { return names_; }
+    void set_sink(Sink sink) override {
+        std::lock_guard<std::mutex> lk(mu_);
+        sink_ = std::move(sink);
+    }
+    void emit(const PlatformEvent& ev) {
+        Sink s;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            s = sink_;
+        }
+        if (s) s(ev);
+    }
+
+private:
+    std::vector<std::string> names_;
+    std::mutex mu_;
+    Sink sink_;
+};
+
+class HostNotifier final : public INotifier {
+public:
+    explicit HostNotifier(const HostOptions& o) : show_(o.on_pairing_code), approve_(o.approve_elevated) {}
+    Status show_pairing_code(const std::string& client, const std::string& code) override {
+        if (!show_) return Status::unavailable("no pairing display configured");
+        show_(client, code);
+        return ok_status();
+    }
+    Outcome<bool> confirm_elevated_scopes(const std::string& client, const std::vector<std::string>& scopes) override {
+        if (!approve_) return Outcome<bool>::ok(false);  // no console UI: deny
+        return Outcome<bool>::ok(approve_(client, scopes));
+    }
+
+private:
+    std::function<void(const std::string&, const std::string&)> show_;
+    std::function<bool(const std::string&, const std::vector<std::string>&)> approve_;
+};
+
+const SystemClock& system_clock() {
+    static SystemClock c;
+    return c;
+}
+
+}  // namespace
+
+Outcome<Platform> make_host_platform(const HostOptions& opts) {
+    json f;
+    if (opts.fixture_path.empty()) {
+        f = json::parse(kBuiltinFixture);
+    } else {
+        auto text = read_file(opts.fixture_path);
+        if (!text) return Outcome<Platform>::unavailable("fixture: " + text.message());
+        f = json::parse(text.value(), nullptr, false);
+        if (f.is_discarded() || !f.is_object()) return Outcome<Platform>::backend_error("fixture is not a JSON object");
+        if (f.value("fixture_version", 0) != 1) return Outcome<Platform>::backend_error("unsupported fixture_version");
+    }
+    auto sect = [&](const char* k) { return f.contains(k) && f[k].is_object() ? f[k] : json{{"supported", false}}; };
+    Platform p;
+    p.info = std::make_unique<HostInfo>(sect("platform"));
+    p.games = std::make_unique<HostGames>(sect("games"));
+    p.processes = std::make_unique<HostProcesses>(sect("processes"));
+    p.plugins = std::make_unique<HostPlugins>(sect("plugins"));
+    p.storage = std::make_unique<HostStorage>(sect("storage"), opts.data_dir);
+    p.capture = std::make_unique<HostCapture>(sect("capture"));
+    p.telemetry = std::make_unique<HostTelemetry>(sect("telemetry"), system_clock());
+    p.updates = std::make_unique<HostUpdates>(sect("updates"));
+    p.recovery = std::make_unique<HostRecovery>(sect("recovery"));
+    p.hen = std::make_unique<HostHen>(f.value("hen", json()));
+    p.events = std::make_unique<HostEvents>(f.value("events", json::array()));
+    p.notifier = std::make_unique<HostNotifier>(opts);
+    return Outcome<Platform>::ok(std::move(p));
+}
+
+void host_emit_event(IEventSource& source, const PlatformEvent& ev) {
+    if (auto* h = dynamic_cast<HostEvents*>(&source)) h->emit(ev);
+}
+
+}  // namespace nova::hen::host

@@ -1,0 +1,20 @@
+set(NOVA_HEN_TESTS common jobs profiles services bridge security transport)
+foreach(t ${NOVA_HEN_TESTS})
+  add_executable(test_${t} test_${t}.cpp)
+  target_link_libraries(test_${t} PRIVATE nova_hen_platform_host)
+  target_compile_definitions(test_${t} PRIVATE NOVA_HEN_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+  nova_hen_warnings(test_${t})
+  add_test(NAME ${t} COMMAND test_${t})
+endforeach()
+
+# Real nova::client <-> real Bridge over loopback TCP. Skipped (with a clear
+# message) when nova-sdk does not provide the client target.
+add_executable(test_integration_sdk test_integration_sdk.cpp)
+target_link_libraries(test_integration_sdk PRIVATE nova_hen_platform_host)
+target_compile_definitions(test_integration_sdk PRIVATE NOVA_HEN_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+if(TARGET nova::client)
+  target_link_libraries(test_integration_sdk PRIVATE nova::client)
+  target_compile_definitions(test_integration_sdk PRIVATE NOVA_HEN_HAVE_SDK_CLIENT=1)
+endif()
+add_test(NAME integration_sdk COMMAND test_integration_sdk)
+set_tests_properties(integration_sdk PROPERTIES SKIP_RETURN_CODE 77)

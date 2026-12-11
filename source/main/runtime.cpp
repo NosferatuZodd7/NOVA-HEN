@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "nova_hen/runtime.hpp"
+
+#include <filesystem>
+
+#include "nova_hen/common/compatibility.hpp"
+
+using nlohmann::json;
+
+namespace nova::hen {
+
+namespace {
+const IClock& default_clock() {
+    static SystemClock c;
+    return c;
+}
+}  // namespace
+
+Outcome<std::unique_ptr<Runtime>> Runtime::create(Platform platform, RuntimeOptions opts) {
+    using R = Outcome<std::unique_ptr<Runtime>>;
+    if (opts.data_dir.empty()) return R::unavailable("data directory not set");
+    std::error_code ec;
+    std::filesystem::create_directories(opts.data_dir, ec);
+    if (ec) return R::backend_error("cannot create data directory: " + ec.message());
+    std::unique_ptr<Runtime> rt(new Runtime(std::move(platform), std::move(opts)));
+    Runtime& r = *rt;
+    const std::string dir = r.opts_.data_dir;
+    r.clock_ = r.opts_.clock ? r.opts_.clock : &default_clock();
+
+    Logger::Options lo;
+    lo.file_path = dir + "/logs/nova.log";
+    lo.echo_stderr = r.opts_.echo_logs;
+    r.log_ = std::make_unique<Logger>(lo, *r.clock_);
+
+    // Recovery first: an unclean previous run puts NOVA in safe mode (no plugin autoload).
+    r.recovery_ = std::make_unique<RecoveryService>(dir, *r.platform_.recovery);
+    if (r.recovery_->begin_run()) r.log_->log(LogLevel::Warn, "recovery", "previous run did not shut down cleanly: safe mode");
+
+    r.config_ = std::make_unique<ConfigStore>(dir + "/config.json");
+    auto loaded = r.config_->load();
+    if (!loaded) {
+        r.log_->log(LogLevel::Error, "config", "config unreadable (" + loaded.message() + "); restoring last-good copy");
+        Status restored = r.recovery_->restore_last_good("config.json");
+        if (restored) loaded = r.config_->load();
+        if (!loaded) {
+            // Last resort: safe defaults, keeping the broken file for inspection.
+            std::filesystem::rename(dir + "/config.json", dir + "/config.json.broken", ec);
+            loaded = r.config_->load();
+            if (!loaded) return R::from(loaded);
+        }
+    }
+    r.config_warnings_ = loaded.value().warnings;
+    for (auto& w : r.config_warnings_) r.log_->log(LogLevel::Warn, "config", w);
+    (void)r.recovery_->save_last_good("config.json");
+    const Config cfg = r.config_->get();
+    r.log_->set_level(parse_log_level(cfg.logging.level).value_or(LogLevel::Info));
+
+    r.jobs_ = std::make_unique<JobManager>(r.bus_, *r.clock_, dir + "/jobs.json");
+    Logger* logp = r.log_.get();
+    r.profiles_ = std::make_unique<ProfileManager>(*r.config_, dir + "/profiles", [logp](const Config& c) {
+        auto lvl = parse_log_level(c.logging.level);
+        if (!lvl) return Status::backend_error("bad log level");
+        logp->set_level(*lvl);
+        return ok_status();
+    });
+    (void)r.profiles_->load();
+    r.plugins_ = std::make_unique<PluginManager>(*r.platform_.plugins, r.bus_, dir + "/plugins/state.json",
+                                                 cfg.plugins.quarantine_after_failures);
+    r.bridge_.reset();
+    r.diagnostics_ = std::make_unique<DiagnosticsManager>(*r.log_, *r.clock_, dir + "/diagnostics");
+    r.games_ = std::make_unique<GameContextService>(*r.platform_.games, *r.platform_.events, r.bus_);
+    r.updates_ = std::make_unique<UpdateStager>(dir, *r.platform_.updates, r.bus_);
+    Runtime* self = rt.get();
+    r.telemetry_ = std::make_unique<TelemetryService>(*r.platform_.telemetry, *r.clock_,
+                                                      [self] { return self->bridge_ ? self->bridge_->connection_count() : 0; });
+    const CompatibilityReport compat = detect_compatibility(*r.platform_.info, *r.platform_.hen);
+
+    // Health checks.
+    auto& diag = *r.diagnostics_;
+    diag.add_check([compat] {
+        return compat.provider.id == "unknown"
+                   ? HealthCheck{"provider", HealthStatus::Degraded, "homebrew environment provider not identified"}
+                   : HealthCheck{"provider", HealthStatus::Ok, compat.provider.id + " " + compat.provider.version};
+    });
+    diag.add_check([self] {
+        return self->config_warnings_.empty()
+                   ? HealthCheck{"config", HealthStatus::Ok, "valid"}
+                   : HealthCheck{"config", HealthStatus::Degraded, std::to_string(self->config_warnings_.size()) + " warning(s); defaults used"};
+    });
+    diag.add_check([self] {
+        int q = 0, f = 0;
+        for (auto& p : self->plugins_->list()) {
+            q += p.quarantined;
+            f += p.last_result == "failed";
+        }
+        if (q || f)
+            return HealthCheck{"plugins", HealthStatus::Degraded,
+                               std::to_string(f) + " plugin(s) failed to load, " + std::to_string(q) + " quarantined"};
+        return HealthCheck{"plugins", HealthStatus::Ok, "all enabled plugins loaded"};
+    });
+    diag.add_check([self] {
+        return self->recovery_->safe_mode() ? HealthCheck{"recovery", HealthStatus::Degraded, "safe mode after unclean shutdown"}
+                                            : HealthCheck{"recovery", HealthStatus::Ok, "clean start"};
+    });
+    diag.add_check([self] {
+        std::error_code e;
+        auto sp = std::filesystem::space(self->opts_.data_dir, e);
+        if (e) return HealthCheck{"storage", HealthStatus::Degraded, "free space unknown"};
+        return sp.available < (16u << 20) ? HealthCheck{"storage", HealthStatus::Failing, "less than 16 MiB free in data dir"}
+                                          : HealthCheck{"storage", HealthStatus::Ok, "data dir writable"};
+    });
+    diag.add_report_section("compatibility", [compat] { return to_json(compat); });
+    diag.add_report_section("plugins", [self] {
+        json arr = json::array();
+        for (auto& p : self->plugins_->list()) arr.push_back(PluginManager::health_json(p));
+        return arr;
+    });
+    diag.add_report_section("config", [self] { return config_to_json(self->config_->get()); });
+
+    bridge::BridgeDeps deps{*r.clock_,   *r.log_,      r.bus_,       *r.config_, r.platform_, *r.jobs_,
+                            *r.profiles_, *r.plugins_, *r.telemetry_, *r.diagnostics_, *r.games_, compat,
+                            dir,          r.opts_.lan_enabled.value_or(cfg.bridge.lan_enabled)};
+    r.bridge_ = std::make_unique<bridge::Bridge>(deps);
+    Status s = r.bridge_->init();
+    if (!s) return R::from(s);
+    r.jobs_->start();
+    (void)r.plugins_->refresh(cfg.plugins.autoload && !r.recovery_->safe_mode());
+    if (r.recovery_->safe_mode())
+        r.bus_.publish(BusEvent{"system.warning", {{"title", "Safe mode"}, {"message", "previous run did not shut down cleanly; plugins not loaded"}}});
+    r.log_->log(LogLevel::Info, "runtime", "NOVA runtime ready on platform " + compat.platform + " (" + compat.target + ")");
+    return R::ok(std::move(rt));
+}
+
+Status Runtime::start_server() {
+    const Config cfg = config_->get();
+    bridge::BridgeServer::Options o;
+    const bool lan = opts_.lan_enabled.value_or(cfg.bridge.lan_enabled);
+    o.bind_address = lan ? cfg.bridge.lan_bind_address : "127.0.0.1";
+    o.port = static_cast<std::uint16_t>(opts_.port.value_or(cfg.bridge.port));
+    o.max_connections = cfg.bridge.max_connections;
+    server_ = std::make_unique<bridge::BridgeServer>(*bridge_, *log_, o);
+    if (lan) log_->log(LogLevel::Warn, "transport", "LAN access enabled: traffic is not encrypted (no TLS in protocol v1)");
+    return server_->start();
+}
+
+void Runtime::stop() {
+    if (stopped_) return;
+    stopped_ = true;
+    if (server_) server_->stop();
+    if (bridge_) bridge_->close_all(1001, "shutting down");
+    if (jobs_) jobs_->stop();
+    if (recovery_) recovery_->end_run();
+    if (log_) log_->log(LogLevel::Info, "runtime", "stopped cleanly");
+}
+
+Runtime::~Runtime() { stop(); }
+
+}  // namespace nova::hen

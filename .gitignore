@@ -1,0 +1,11 @@
+/build*/
+/out/
+/nova-data/
+*.o
+*.a
+*.elf
+*.tmp
+compile_commands.json
+.cache/
+.vscode/
+.idea/

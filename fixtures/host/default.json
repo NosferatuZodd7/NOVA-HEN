@@ -1,0 +1,36 @@
+{
+  "fixture_version": 1,
+  "_comment": "SIMULATED data for nova-bridge-host and tests. Not captured from a console.",
+  "platform": {"firmware": "simulated-11.00", "model": "host-simulator", "os_release": "host"},
+  "hen": {"id": "host-sim", "name": "Simulated homebrew environment", "version": "0.0.0-sim",
+          "features": ["plugins", "notifications"]},
+  "games": {
+    "supported": true,
+    "active": {"title_id": "SIMU00001", "name": "Simulated Title One", "started_at_ms": 1796000000000},
+    "library": [
+      {"title_id": "SIMU00001", "name": "Simulated Title One"},
+      {"title_id": "SIMU00002", "name": "Simulated Title Two"},
+      {"title_id": "SIMU00003", "name": "Simulated Title Three"}
+    ]
+  },
+  "processes": {"supported": true, "items": [{"pid": 100, "name": "simulated-app", "title_id": "SIMU00001"}]},
+  "plugins": {
+    "supported": true,
+    "items": [
+      {"id": "sim.overlay", "name": "Simulated overlay", "version": "1.0.0", "api_version": "1", "load": "ok"},
+      {"id": "sim.broken", "name": "Simulated broken plugin", "version": "0.1.0", "api_version": "1", "load": "missing symbol"}
+    ]
+  },
+  "storage": {"supported": true, "roots": [{"id": "nova-data", "path": "${DATA_DIR}", "writable": true}]},
+  "capture": {"supported": false},
+  "telemetry": {
+    "supported": true,
+    "metrics": [
+      {"id": "cpu.temperature", "value": 55.0, "unit": "celsius", "quality": "estimated"},
+      {"id": "fan.rpm", "unit": "rpm", "quality": "unavailable"}
+    ]
+  },
+  "updates": {"supported": true, "running_version": "0.1.0", "activation": "unsupported"},
+  "recovery": {"supported": true, "previous_shutdown_clean": true},
+  "events": ["game.started", "game.exited"]
+}

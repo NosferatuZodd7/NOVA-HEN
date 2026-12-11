@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Shared test fixtures: temp data dir, manual clock, host runtime, and an
+// in-process connection driven by a tiny protocol client built on nova-sdk.
+#pragma once
+
+#include <stdlib.h>
+
+#include <filesystem>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include <nova/protocol/auth.hpp>
+#include <nova/protocol/envelope.hpp>
+
+#include "nova_hen/platform/host_platform.hpp"
+#include "nova_hen/runtime.hpp"
+
+namespace nht {
+
+using nlohmann::json;
+
+struct TempDir {
+    std::string path;
+    TempDir() {
+        std::string tmpl = (std::filesystem::temp_directory_path() / "nova-hen-test-XXXXXX").string();
+        path = mkdtemp(tmpl.data()) ? tmpl : "";
+    }
+    ~TempDir() {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+    }
+};
+
+inline std::string fixture_path() { return std::string(NOVA_HEN_SOURCE_DIR) + "/fixtures/host/default.json"; }
+
+struct InProcConn : nova::hen::bridge::IConnection {
+    std::string remote = "192.0.2.10";
+    mutable std::mutex mu;
+    std::vector<std::string> sent;
+    bool closed = false;
+    std::uint16_t close_code = 0;
+    void send_text(const std::string& t) override {
+        std::lock_guard<std::mutex> lk(mu);
+        if (!closed) sent.push_back(t);
+    }
+    void close(std::uint16_t code, const std::string&) override {
+        std::lock_guard<std::mutex> lk(mu);
+        if (!closed) close_code = code;
+        closed = true;
+    }
+    std::string remote_address() const override { return remote; }
+    std::vector<json> messages() const {
+        std::lock_guard<std::mutex> lk(mu);
+        std::vector<json> out;
+        for (auto& s : sent) out.push_back(json::parse(s));
+        return out;
+    }
+};
+
+struct Env {
+    TempDir dir;
+    nova::hen::ManualClock clock;
+    std::string last_code;
+    std::string last_pair_client;
+    bool approve = false;
+    std::unique_ptr<nova::hen::Runtime> rt;
+
+    explicit Env(std::string fixture = fixture_path()) {
+        using namespace nova::hen;
+        host::HostOptions ho;
+        ho.fixture_path = std::move(fixture);
+        ho.data_dir = dir.path;
+        ho.on_pairing_code = [this](const std::string& c, const std::string& code) {
+            last_pair_client = c;
+            last_code = code;
+        };
+        ho.approve_elevated = [this](const std::string&, const std::vector<std::string>&) { return approve; };
+        auto p = host::make_host_platform(ho);
+        RuntimeOptions ro;
+        ro.data_dir = dir.path;
+        ro.clock = &clock;
+        auto r = Runtime::create(std::move(p.value()), ro);
+        if (r) rt = std::move(r.value());
+    }
+    nova::hen::bridge::Bridge& bridge() { return rt->bridge(); }
+};
+
+struct Credentials {
+    std::string device_id, secret;
+};
+
+class TestClient {
+public:
+    TestClient(nova::hen::bridge::Bridge& b, std::string remote = "192.0.2.10") : b_(b) {
+        conn = std::make_shared<InProcConn>();
+        conn->remote = std::move(remote);
+        id = b_.open(conn);
+        auto hello = conn->messages().at(0);
+        server_nonce = hello["payload"]["server_nonce"];
+    }
+    ~TestClient() { b_.on_close(id); }
+
+    // Sends raw text and returns the response for `rid` (or null).
+    json send_raw(const std::string& text, const std::string& rid) {
+        b_.on_text(id, text);
+        for (auto& m : conn->messages())
+            if (m.contains("status") && (rid.empty() ? m["id"].is_null() : m["id"] == rid)) last = m;
+        return last;
+    }
+    json call(const std::string& method, json params = json::object(), std::optional<std::uint32_t> deadline = {},
+              std::optional<std::string> idem = {}) {
+        nova::protocol::Request r;
+        r.id = "r-" + std::to_string(++n_);
+        r.method = method;
+        r.params = std::move(params);
+        r.deadline_ms = deadline;
+        r.idempotency_key = idem;
+        std::string text = logged_in ? nova::protocol::sign_request(r, ++seq, key) : nova::protocol::encode(r);
+        return send_raw(text, r.id);
+    }
+    static std::string code_of(const json& resp) { return resp.value("status", "") == "error" ? resp["error"]["code"].get<std::string>() : "OK"; }
+
+    // Pairs using the code the host notifier captured in `env`.
+    std::optional<Credentials> pair(Env& env, const std::string& kind, std::vector<std::string> scopes = {}) {
+        const std::string nonce = nova::protocol::generate_nonce();
+        json b = call("auth.pair.begin", {{"client_name", "test-client"}, {"client_kind", kind},
+                                          {"requested_scopes", scopes}, {"client_nonce", nonce}});
+        if (code_of(b) != "OK") return std::nullopt;
+        std::string pid = b["result"]["pairing_id"];
+        json c = call("auth.pair.complete", {{"pairing_id", pid}, {"proof", nova::protocol::pairing_proof(env.last_code, pid, nonce)}});
+        if (code_of(c) != "OK") return std::nullopt;
+        granted = c["result"]["granted_scopes"];
+        return Credentials{c["result"]["device_id"], c["result"]["device_secret"]};
+    }
+    json login(const Credentials& cr, bool corrupt_proof = false) {
+        const std::string nonce = nova::protocol::generate_nonce();
+        std::string proof = *nova::protocol::login_proof(cr.secret, server_nonce, nonce);
+        if (corrupt_proof) proof[0] = proof[0] == 'a' ? 'b' : 'a';
+        json r = call("auth.login", {{"device_id", cr.device_id}, {"client_nonce", nonce}, {"proof", proof}});
+        if (code_of(r) == "OK") {
+            key = *nova::protocol::derive_session_key(cr.secret, server_nonce, nonce);
+            logged_in = true;
+        }
+        return r;
+    }
+    std::vector<json> events(const std::string& name) const {
+        std::vector<json> out;
+        for (auto& m : conn->messages())
+            if (m.value("type", "") == "event" && m["event"] == name) out.push_back(m);
+        return out;
+    }
+
+    std::shared_ptr<InProcConn> conn;
+    std::uint64_t id = 0;
+    std::string server_nonce;
+    nova::protocol::Digest256 key{};
+    std::uint64_t seq = 0;
+    bool logged_in = false;
+    json granted;
+    json last;
+
+private:
+    nova::hen::bridge::Bridge& b_;
+    int n_ = 0;
+};
+
+}  // namespace nht

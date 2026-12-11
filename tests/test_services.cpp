@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Plugin health/quarantine, update staging, recovery, telemetry, storage,
+// game context and host-platform outcomes.
+#include <filesystem>
+
+#include <nova/protocol/crypto.hpp>
+
+#include "nova_hen/common/fs.hpp"
+#include "nova_hen/services/game_context.hpp"
+#include "nova_hen/services/plugin_manager.hpp"
+#include "nova_hen/services/recovery.hpp"
+#include "nova_hen/services/storage.hpp"
+#include "nova_hen/services/telemetry.hpp"
+#include "nova_hen/services/updates.hpp"
+#include "nova_hen_test.hpp"
+#include "test_support.hpp"
+
+using namespace nova::hen;
+using nlohmann::json;
+namespace fs = std::filesystem;
+
+namespace {
+Platform host_platform(const std::string& data_dir, const std::string& fixture = nht::fixture_path()) {
+    host::HostOptions o;
+    o.fixture_path = fixture;
+    o.data_dir = data_dir;
+    return std::move(host::make_host_platform(o).value());
+}
+
+void make_package(const std::string& data_dir, const std::string& name, const std::string& version,
+                  const std::string& content, const std::string& claimed_sha = "") {
+    const std::string dir = data_dir + "/updates/inbox/" + name;
+    REQUIRE(write_file_atomic(dir + "/bin/nova.elf", content).is_ok());
+    std::string sha = claimed_sha.empty() ? nova::protocol::to_hex(nova::protocol::sha256(content)) : claimed_sha;
+    json m = {{"name", "nova-hen"}, {"version", version}, {"files", {{{"path", "bin/nova.elf"}, {"sha256", sha}, {"size", content.size()}}}}};
+    REQUIRE(write_file_atomic(dir + "/manifest.json", m.dump()).is_ok());
+}
+}  // namespace
+
+TEST(plugin_quarantine_after_repeated_failures) {
+    nht::TempDir d;
+    Platform p = host_platform(d.path);
+    EventBus bus;
+    int failed_events = 0;
+    bus.subscribe("plugin.failed", [&](const BusEvent&) { ++failed_events; });
+    PluginManager pm(*p.plugins, bus, d.path + "/plugins.json", 3);
+    for (int i = 0; i < 4; ++i) REQUIRE(pm.refresh(true).is_ok());
+    auto broken = pm.get("sim.broken").value();
+    CHECK(broken.quarantined);
+    CHECK_EQ(broken.consecutive_failures, 3);
+    CHECK_EQ(broken.last_result, "skipped_quarantined");
+    CHECK_EQ(failed_events, 3);
+    CHECK_EQ(pm.get("sim.overlay").value().last_result, "loaded");
+    CHECK_EQ(PluginManager::health_json(broken)["isolation"], "none");
+    // State survives a restart.
+    PluginManager pm2(*p.plugins, bus, d.path + "/plugins.json", 3);
+    REQUIRE(pm2.refresh(true).is_ok());
+    CHECK(pm2.get("sim.broken").value().quarantined);
+    // Explicit enable clears quarantine.
+    CHECK(pm2.set_enabled("sim.broken", true).is_ok());
+    CHECK(!pm2.get("sim.broken").value().quarantined);
+    CHECK(!pm2.set_enabled("nope", true).is_ok());
+}
+
+TEST(update_stage_verify_and_keep_previous) {
+    nht::TempDir d;
+    Platform p = host_platform(d.path);
+    EventBus bus;
+    int completed = 0;
+    bus.subscribe("update.completed", [&](const BusEvent&) { ++completed; });
+    UpdateStager st(d.path, *p.updates, bus);
+    make_package(d.path, "pkg1", "0.2.0", "version two");
+    auto r = st.stage("pkg1");
+    REQUIRE(r.is_ok());
+    CHECK_EQ(r.value()["version"], "0.2.0");
+    CHECK(r.value()["activation"].get<std::string>().find("pending") == 0);  // host cannot restart NOVA
+    CHECK_EQ(read_file(d.path + "/updates/current/bin/nova.elf").value(), "version two");
+    make_package(d.path, "pkg2", "0.3.0", "version three");
+    REQUIRE(st.stage("pkg2").is_ok());
+    CHECK_EQ(read_file(d.path + "/updates/current/bin/nova.elf").value(), "version three");
+    CHECK_EQ(read_file(d.path + "/updates/previous/bin/nova.elf").value(), "version two");
+    CHECK(st.rollback().is_ok());
+    CHECK_EQ(read_file(d.path + "/updates/current/bin/nova.elf").value(), "version two");
+    CHECK_EQ(completed, 2);
+}
+
+TEST(update_verify_failure_leaves_current_untouched) {
+    nht::TempDir d;
+    Platform p = host_platform(d.path);
+    EventBus bus;
+    UpdateStager st(d.path, *p.updates, bus);
+    make_package(d.path, "good", "0.2.0", "good");
+    REQUIRE(st.stage("good").is_ok());
+    make_package(d.path, "tampered", "0.4.0", "tampered", std::string(64, '0'));
+    auto r = st.stage("tampered");
+    CHECK(!r.is_ok());
+    CHECK(r.message().find("sha256 mismatch") != std::string::npos);
+    CHECK_EQ(read_file(d.path + "/updates/current/bin/nova.elf").value(), "good");
+    CHECK(!fs::exists(d.path + "/updates/.staging-0.4.0"));
+}
+
+TEST(update_rejects_path_escape_and_bad_manifest) {
+    nht::TempDir d;
+    Platform p = host_platform(d.path);
+    EventBus bus;
+    UpdateStager st(d.path, *p.updates, bus);
+    CHECK(st.stage("../etc").code() == OutcomeCode::PermissionDenied);
+    const std::string dir = d.path + "/updates/inbox/evil";
+    json m = {{"name", "nova-hen"}, {"version", "1.0.0"}, {"files", {{{"path", "../../escape"}, {"sha256", std::string(64, 'a')}}}}};
+    REQUIRE(write_file_atomic(dir + "/manifest.json", m.dump()).is_ok());
+    CHECK(st.stage("evil").message().find("rejected") != std::string::npos);
+    m = {{"name", "other"}, {"version", "1.0.0"}, {"files", json::array()}};
+    REQUIRE(write_file_atomic(dir + "/manifest.json", m.dump()).is_ok());
+    CHECK(st.stage("evil").message() == "manifest invalid");
+    CHECK(st.stage("absent").code() == OutcomeCode::Unavailable);
+}
+
+TEST(recovery_detects_unclean_shutdown_and_restores_config) {
+    nht::TempDir d;
+    Platform p = host_platform(d.path);
+    {
+        RecoveryService r(d.path, *p.recovery);
+        CHECK(!r.begin_run());
+        // no end_run(): simulated crash
+    }
+    RecoveryService r2(d.path, *p.recovery);
+    CHECK(r2.begin_run());
+    CHECK(r2.safe_mode());
+    r2.end_run();
+    REQUIRE(write_file_atomic(d.path + "/config.json", R"({"schema_version":2})").is_ok());
+    CHECK(r2.save_last_good("config.json").is_ok());
+    REQUIRE(write_file_atomic(d.path + "/config.json", "garbage").is_ok());
+    CHECK(r2.restore_last_good("config.json").is_ok());
+    CHECK_EQ(read_file(d.path + "/config.json").value(), R"({"schema_version":2})");
+    CHECK(!r2.save_last_good("../x").is_ok());
+}
+
+TEST(runtime_restores_corrupt_config_from_last_good) {
+    nht::TempDir keep;
+    std::string dir;
+    {
+        nht::Env env;
+        REQUIRE(env.rt != nullptr);
+        dir = env.dir.path;
+        env.rt->stop();
+        REQUIRE(write_file_atomic(dir + "/config.json", "{corrupt").is_ok());
+        host::HostOptions ho;
+        ho.data_dir = dir;
+        RuntimeOptions ro;
+        ro.data_dir = dir;
+        auto rt = Runtime::create(std::move(host::make_host_platform(ho).value()), ro);
+        REQUIRE(rt.is_ok());
+        CHECK(json::parse(read_file(dir + "/config.json").value())["schema_version"] == 2);
+        CHECK(!rt.value()->safe_mode());
+    }
+}
+
+TEST(telemetry_quality_is_explicit) {
+    nht::TempDir d;
+    Platform p = host_platform(d.path);
+    ManualClock clock;
+    TelemetryService t(*p.telemetry, clock, [] { return 3; });
+    auto m = t.metrics();
+    REQUIRE(m.size() == 4);
+    CHECK(m[0].quality == MetricQuality::Measured);
+    CHECK_EQ(*m[1].value, 3.0);
+    CHECK(m[2].quality == MetricQuality::Estimated);  // fixture data is never "measured"
+    CHECK(m[3].quality == MetricQuality::Unavailable);
+    CHECK(TelemetryService::to_json(m[3])["value"].is_null());
+}
+
+TEST(storage_only_allow_listed_roots) {
+    nht::TempDir d;
+    Platform p = host_platform(d.path);
+    StorageService s(*p.storage);
+    CHECK(s.resolve("nova-data", "reports/a.json", true).is_ok());
+    CHECK(s.resolve("nova-data", "../../etc/passwd", false).code() == OutcomeCode::PermissionDenied);
+    CHECK(s.resolve("system", "x", false).code() == OutcomeCode::PermissionDenied);
+    CHECK(s.describe().is_ok());
+}
+
+TEST(game_context_and_pagination) {
+    nht::TempDir d;
+    Platform p = host_platform(d.path);
+    EventBus bus;
+    int started = 0;
+    bus.subscribe("game.started", [&](const BusEvent& e) { started += e.source == "platform"; });
+    GameContextService g(*p.games, *p.events, bus);
+    CHECK_EQ(g.active().value()["title_id"], "SIMU00001");
+    auto page = g.library("", 2).value();
+    CHECK_EQ(page["items"].size(), 2u);
+    CHECK_EQ(page["next_cursor"], "2");
+    auto last = g.library("2", 2).value();
+    CHECK_EQ(last["items"].size(), 1u);
+    CHECK(!last.contains("next_cursor"));
+    host::host_emit_event(*p.events, {"game.started", {{"title_id", "SIMU00002"}}});
+    CHECK_EQ(started, 1);
+}
+
+TEST(host_outcomes_are_typed_never_fake) {
+    nht::TempDir d;
+    Platform p = host_platform(d.path);
+    CHECK(p.capture->capture_screenshot().code() == OutcomeCode::Unsupported);
+    CHECK(!p.capture->support().supported);
+    CHECK(p.updates->request_activation().code() == OutcomeCode::Unsupported);
+    CHECK(p.processes->list_processes().is_ok());
+    // A fixture can declare an unavailable provider or a backend error.
+    const std::string f = d.path + "/fx.json";
+    REQUIRE(write_file_atomic(f, R"({"fixture_version":1,"games":{"supported":true,"available":false},
+        "plugins":{"supported":true,"error":"disk gone"}})").is_ok());
+    Platform q = host_platform(d.path, f);
+    CHECK(q.games->active_game().code() == OutcomeCode::Unavailable);
+    CHECK(q.plugins->discover().code() == OutcomeCode::BackendError);
+    CHECK(q.telemetry->sample().code() == OutcomeCode::Unsupported);
+    CHECK(q.info->firmware_version().code() == OutcomeCode::Unsupported);
+    host::HostOptions bad;
+    bad.fixture_path = d.path + "/missing.json";
+    CHECK(!host::make_host_platform(bad).is_ok());
+}
+
+NHT_MAIN()

@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The Bridge protocol engine: sessions, hello, login state, seq/mac
+// verification, rate limits, scope and capability gating, event fan-out.
+// Transport-agnostic: anything implementing IConnection can drive it (the
+// WebSocket server, or an in-process connection in tests).
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "nova_hen/bridge/auth.hpp"
+#include "nova_hen/bridge/capabilities.hpp"
+#include "nova_hen/bridge/event_broker.hpp"
+#include "nova_hen/bridge/rate_limiter.hpp"
+#include "nova_hen/bridge/rpc.hpp"
+#include "nova_hen/common/compatibility.hpp"
+#include "nova_hen/common/config.hpp"
+#include "nova_hen/common/diagnostics.hpp"
+#include "nova_hen/common/jobs.hpp"
+#include "nova_hen/common/profiles.hpp"
+#include "nova_hen/services/game_context.hpp"
+#include "nova_hen/services/plugin_manager.hpp"
+#include "nova_hen/services/telemetry.hpp"
+
+namespace nova::hen::bridge {
+
+inline constexpr const char* kBridgeVersion = "0.1.0";
+
+class IConnection {
+public:
+    virtual ~IConnection() = default;
+    virtual void send_text(const std::string& text) = 0;
+    virtual void close(std::uint16_t code, const std::string& reason) = 0;
+    virtual std::string remote_address() const = 0;
+};
+
+struct BridgeDeps {
+    const IClock& clock;
+    Logger& log;
+    EventBus& bus;
+    ConfigStore& config;
+    Platform& platform;
+    JobManager& jobs;
+    ProfileManager& profiles;
+    PluginManager& plugins;
+    TelemetryService& telemetry;
+    DiagnosticsManager& diagnostics;
+    GameContextService& games;
+    CompatibilityReport compat;
+    std::string data_dir;
+    bool lan_enabled = false;  // effective value (config or command line)
+};
+
+struct Notification {
+    std::string id;
+    std::int64_t ts_ms = 0;
+    std::string level;
+    std::string title;
+    std::string message;
+    bool acknowledged = false;
+};
+
+class Bridge {
+public:
+    explicit Bridge(BridgeDeps deps);
+    ~Bridge();
+    Status init();  // loads the device registry
+
+    std::uint64_t open(std::shared_ptr<IConnection> conn);  // sends the hello event
+    void on_text(std::uint64_t conn_id, const std::string& text);
+    void on_close(std::uint64_t conn_id);
+    void close_all(std::uint16_t code, const std::string& reason);
+
+    int connection_count() const;
+    AuthManager& auth() { return auth_; }
+    CapabilityRegistry& capabilities() { return caps_; }
+    std::vector<Notification> notifications() const;
+
+private:
+    struct Session;
+    friend void register_handlers(Bridge& b);
+    std::shared_ptr<Session> find(std::uint64_t id) const;
+    void send(Session& s, const nova::protocol::Response& r);
+    nova::protocol::Response handle_auth(Session& s, const nova::protocol::Request& req);
+    nlohmann::json update_subscriptions(std::uint64_t conn_id, const std::vector<std::string>& patterns, bool add);
+    nlohmann::json sessions_json(std::uint64_t only_conn) const;  // 0 = all
+    void deliver(const BusEvent& ev);
+    void add_notification(const std::string& level, const std::string& title, const std::string& message);
+
+    BridgeDeps d_;
+    AuthManager auth_;
+    CapabilityRegistry caps_;
+    EventBroker broker_;
+    FailedLoginLimiter login_limiter_;
+    RpcDispatcher rpc_;
+    std::int64_t started_mono_;
+    int bus_sub_ = 0;
+    mutable std::mutex mu_;
+    std::map<std::uint64_t, std::shared_ptr<Session>> sessions_;
+    std::uint64_t next_conn_ = 1;
+    mutable std::mutex notes_mu_;
+    std::vector<Notification> notes_;
+    std::uint64_t next_note_ = 1;
+};
+
+void register_handlers(Bridge& b);
+
+}  // namespace nova::hen::bridge

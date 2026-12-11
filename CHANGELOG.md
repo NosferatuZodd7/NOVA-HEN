@@ -12,7 +12,8 @@ protocol version.
   verified only, never run on a console.
 - File helpers in plain POSIX instead of `std::filesystem` (the payload libc
   lacks symbols libc++'s filesystem needs).
-- CI: console cross-build job with pinned, checksummed SDK releases.
+- CI: console cross-build job with pinned, checksummed SDK releases;
+  NOVA-SDK conformance checks against the host Bridge.
 - Bridge, per the decided contract: `auth.devices.revoke` returns the revoked
   `device_id` and answers before closing the device's connections (also the
   caller's); an unknown or expired `pairing_id` on `auth.pair.complete` is

@@ -40,6 +40,15 @@ jobs:
         run: cmake --build build -j2
       - name: Test
         run: ctest --test-dir build --output-on-failure
+      # NOVA-SDK's black-box protocol checks against the simulated host Bridge (a few seconds).
+      - name: Conformance
+        if: matrix.compiler.name == 'gcc'
+        run: |
+          cmake -S nova-sdk -B build-sdk -DCMAKE_BUILD_TYPE=Release -DNOVA_BUILD_CONFORMANCE=ON \
+            -DNOVA_BUILD_TESTS=OFF -DNOVA_BUILD_EXAMPLES=OFF -DNOVA_BUILD_MOCK_BRIDGE=OFF -DNOVA_BUILD_C_API=OFF -DNOVA_INSTALL=OFF
+          cmake --build build-sdk -j2 --target nova-conformance
+          python3 nova-sdk/conformance/run_with_bridge.py --conformance build-sdk/conformance/nova-conformance \
+            -- --limits --revoke-self -- build/nova-bridge-host --port 0 --approve-elevated
 
   sanitizers:
     runs-on: ubuntu-latest

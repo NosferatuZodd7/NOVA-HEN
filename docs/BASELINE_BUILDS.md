@@ -36,6 +36,19 @@ absent. Clang sanitizer builds were not run here because the container has no
 `libclang_rt` sanitizer runtimes; CI runs ASan+UBSan and TSan with the
 runner's default compiler.
 
+NOVA-SDK's black-box conformance tool, against the simulated host Bridge
+(NOVA-SDK at `2e9013a`):
+
+```sh
+python3 ../nova-sdk/conformance/run_with_bridge.py --conformance /path/to/nova-conformance \
+  -- --limits --revoke-self -- build/nova-bridge-host --port 0 --approve-elevated
+```
+
+Result: 55 passed, 0 failed, 3 skipped. Skipped: `capabilities.unsupported_rejected`
+and `capabilities.unavailable_rejected` (the default fixture has no protocol
+capability in those states; `test_bridge` covers both with its own fixtures),
+and `limits.in_flight` (not observable black-box).
+
 ## Console payloads (cross-build only)
 
 NOVA-HEN builds as an ordinary payload ELF for a console that already runs a
@@ -109,7 +122,7 @@ Level: **Build verified**. Not loaded, not run, not tested on any console.
 ## CI
 
 `.github/workflows/ci.yml` runs the host builds (GCC and Clang with `-Werror`,
-ASan+UBSan, TSan) and a `console` job that downloads the two pinned SDK
+ASan+UBSan, TSan), the conformance run above (GCC job) and a `console` job that downloads the two pinned SDK
 releases, checks their sha256, installs LLVM 18 (`clang-18`, `lld-18`,
 `llvm-18`) and cross-builds both payloads. The console job's steps were run
 locally with the same zips and LLVM 18; its first run on GitHub's runners is

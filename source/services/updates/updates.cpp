@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "nova_hen/services/updates.hpp"
 
-#include <filesystem>
 #include <regex>
 #include <set>
 
@@ -9,7 +8,6 @@
 
 #include "nova_hen/common/fs.hpp"
 
-namespace fs = std::filesystem;
 using nlohmann::json;
 
 namespace nova::hen {
@@ -60,25 +58,24 @@ Outcome<json> UpdateStager::stage(const std::string& package, JobContext* ctx) {
     // 2. copy into a private staging dir, then verify the copies (not the source)
     const std::string version = m["version"];
     const std::string staging = dir_ + "/.staging-" + version;
-    std::error_code ec;
-    fs::remove_all(staging, ec);
+    (void)remove_tree(staging);
     auto fail = [&](const std::string& why) {
-        fs::remove_all(staging, ec);
+        (void)remove_tree(staging);
         return R::backend_error(why);
     };
     std::size_t i = 0;
     for (const json& f : m["files"]) {
         if (ctx && ctx->cancelled()) return fail("cancelled");
         const std::string rel = f["path"];
-        const fs::path from = fs::path(src) / rel;
-        const fs::path to = fs::path(staging) / rel;
-        if (fs::is_symlink(from, ec) || !fs::is_regular_file(from, ec)) return fail("missing or non-regular file: " + rel);
-        if (fs::file_size(from, ec) > kMaxFileBytes) return fail("file too large: " + rel);
-        if (f.contains("size") && (!f["size"].is_number_unsigned() || f["size"].get<std::uint64_t>() != fs::file_size(from, ec)))
+        const std::string from = src + "/" + rel;
+        const std::string to = staging + "/" + rel;
+        if (!is_regular_file(from)) return fail("missing or non-regular file: " + rel);  // symlinks rejected
+        const std::uint64_t size = file_size(from).value();
+        if (size > kMaxFileBytes) return fail("file too large: " + rel);
+        if (f.contains("size") && (!f["size"].is_number_unsigned() || f["size"].get<std::uint64_t>() != size))
             return fail("size mismatch: " + rel);
-        fs::create_directories(to.parent_path(), ec);
-        if (!fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec)) return fail("copy failed: " + rel);
-        auto digest = sha256_file(to.string());
+        if (!make_dirs(parent_dir(to)) || !copy_file(from, to)) return fail("copy failed: " + rel);
+        auto digest = sha256_file(to);
         if (!digest || digest.value() != f["sha256"].get<std::string>()) return fail("sha256 mismatch: " + rel);
         progress(0.1 + 0.7 * static_cast<double>(++i) / static_cast<double>(m["files"].size()), "verify-files");
     }
@@ -88,16 +85,15 @@ Outcome<json> UpdateStager::stage(const std::string& package, JobContext* ctx) {
     progress(0.9, "activate");
     const std::string current = dir_ + "/current";
     const std::string previous = dir_ + "/previous";
-    if (fs::exists(current, ec)) {
-        fs::remove_all(previous, ec);
-        fs::rename(current, previous, ec);
-        if (ec) return fail("cannot keep previous version: " + ec.message());
+    if (path_exists(current)) {
+        (void)remove_tree(previous);
+        Status kept = rename_path(current, previous);
+        if (!kept) return fail("cannot keep previous version: " + kept.message());
     }
-    fs::rename(staging, current, ec);
-    if (ec) {
-        std::error_code ec2;
-        if (fs::exists(previous, ec2)) fs::rename(previous, current, ec2);
-        return fail("atomic rename failed: " + ec.message());
+    Status switched = rename_path(staging, current);
+    if (!switched) {
+        if (path_exists(previous)) (void)rename_path(previous, current);
+        return fail("atomic rename failed: " + switched.message());
     }
     Status act = provider_.request_activation();
     json result = {{"version", version},
@@ -108,16 +104,16 @@ Outcome<json> UpdateStager::stage(const std::string& package, JobContext* ctx) {
 }
 
 Status UpdateStager::rollback() {
-    std::error_code ec;
     const std::string current = dir_ + "/current";
     const std::string previous = dir_ + "/previous";
-    if (!fs::exists(previous, ec)) return Status::unavailable("no previous version kept");
+    if (!path_exists(previous)) return Status::unavailable("no previous version kept");
     const std::string failed = dir_ + "/.rolled-back";
-    fs::remove_all(failed, ec);
-    if (fs::exists(current, ec)) fs::rename(current, failed, ec);
-    fs::rename(previous, current, ec);
-    if (ec) return Status::backend_error("rollback rename failed: " + ec.message());
-    return ok_status();
+    (void)remove_tree(failed);
+    if (path_exists(current)) {
+        Status moved = rename_path(current, failed);
+        if (!moved) return moved;
+    }
+    return rename_path(previous, current);
 }
 
 }  // namespace nova::hen

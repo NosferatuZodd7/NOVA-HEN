@@ -31,7 +31,7 @@ patches, privilege escalation, DRM or licence bypass, or keys of any kind.
 +------------------+--------------------+-----------------------+
 | platform/host    | platform/ps4       | platform/ps5          |
 | SIMULATED,       | console backend    | console backend       |
-| JSON fixtures    | (OpenOrbis / SDK)  | (ps5-payload-sdk)     |
+| JSON fixtures    | (ps4-payload-sdk)  | (ps5-payload-sdk)     |
 +------------------+--------------------+-----------------------+
 ```
 

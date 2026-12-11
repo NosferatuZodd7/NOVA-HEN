@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "nova_hen/common/logging.hpp"
 
+#include "nova_hen/common/fs.hpp"
+
 #include <cstdio>
-#include <filesystem>
 #include <fstream>
 #include <regex>
 
@@ -37,10 +38,10 @@ std::string redact(std::string_view text) {
 
 Logger::Logger(Options opts, const IClock& clock) : opts_(std::move(opts)), clock_(clock) {
     if (!opts_.file_path.empty()) {
-        std::error_code ec;
-        auto p = std::filesystem::path(opts_.file_path);
-        if (p.has_parent_path()) std::filesystem::create_directories(p.parent_path(), ec);
-        file_bytes_ = std::filesystem::exists(p, ec) ? std::filesystem::file_size(p, ec) : 0;
+        const std::string parent = parent_dir(opts_.file_path);
+        if (!parent.empty()) (void)make_dirs(parent);
+        auto size = file_size(opts_.file_path);
+        file_bytes_ = size ? static_cast<std::size_t>(size.value()) : 0;
     }
 }
 
@@ -76,13 +77,12 @@ void Logger::log(LogLevel level, std::string_view component, std::string_view me
 
 void Logger::write_file_locked(const std::string& line) {
     if (file_bytes_ + line.size() > opts_.max_file_bytes) {
-        std::error_code ec;
         const std::string& base = opts_.file_path;
-        std::filesystem::remove(base + "." + std::to_string(opts_.max_files), ec);
+        std::remove((base + "." + std::to_string(opts_.max_files)).c_str());
         for (int i = opts_.max_files - 1; i >= 1; --i)
-            std::filesystem::rename(base + "." + std::to_string(i), base + "." + std::to_string(i + 1), ec);
-        if (opts_.max_files >= 1) std::filesystem::rename(base, base + ".1", ec);
-        else std::filesystem::remove(base, ec);
+            std::rename((base + "." + std::to_string(i)).c_str(), (base + "." + std::to_string(i + 1)).c_str());
+        if (opts_.max_files >= 1) std::rename(base.c_str(), (base + ".1").c_str());
+        else std::remove(base.c_str());
         file_bytes_ = 0;
     }
     std::ofstream out(opts_.file_path, std::ios::app | std::ios::binary);

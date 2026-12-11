@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "nova_hen/common/profiles.hpp"
 
-#include <filesystem>
+#include <algorithm>
+#include <cctype>
 
 #include "nova_hen/common/fs.hpp"
 
@@ -54,11 +55,11 @@ Status ProfileManager::load() {
                                  {{"logging", {{"level", "info"}}},
                                   {"plugins", {{"autoload", true}}},
                                   {"telemetry", {{"poll_interval_ms", 1000}}}}}};
-    std::error_code ec;
-    std::filesystem::create_directories(dir_, ec);
-    for (const auto& e : std::filesystem::directory_iterator(dir_, ec)) {
-        if (e.path().extension() != ".json" || e.path().filename().string().front() == '.') continue;
-        auto text = read_file(e.path().string());
+    (void)make_dirs(dir_);
+    auto names = list_dir(dir_);
+    for (const auto& name : names ? names.value() : std::vector<std::string>{}) {
+        if (name.size() < 6 || name.compare(name.size() - 5, 5, ".json") != 0 || name.front() == '.') continue;
+        auto text = read_file(dir_ + "/" + name);
         if (!text) continue;
         json j = json::parse(text.value(), nullptr, false);
         if (j.is_discarded() || !j.is_object()) continue;

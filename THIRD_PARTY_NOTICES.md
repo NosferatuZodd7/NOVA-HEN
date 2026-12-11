@@ -4,8 +4,7 @@
 |---|---|---|---|
 | NOVA-SDK (`nova::protocol`, `nova::client` for tests) | protocol codec, crypto helpers, WebSocket framing | MIT (proposed) | no — built from a sibling checkout or fetched at configure time |
 | nlohmann/json 3.11.3 | JSON (via NOVA-SDK) | MIT | no — vendored in NOVA-SDK |
-| OpenOrbis PS4 Toolchain | optional PS4 build profile | GPL-3.0 | no — installed by the developer |
-| ps5-payload-sdk / ps-payload-sdk | optional PS5 (and PS4) build profile | GPL-3.0-or-later | no — installed by the developer |
+| ps4-payload-sdk, ps5-payload-sdk | PS4 / PS5 payload build profiles (`cmake/toolchains`) | GPL-3.0-or-later (SDK tools); bundled target libraries under their own licences (FreeBSD libc, LLVM libc++/libunwind: Apache-2.0 WITH LLVM-exception) | no — downloaded by the developer or CI; libc and libc++ are linked into the payload ELFs |
 
 nexHEN (GPL-3.0-or-later) was studied for architecture only (data layout,
 service ports, payload/plugin configuration). No nexHEN code is copied into

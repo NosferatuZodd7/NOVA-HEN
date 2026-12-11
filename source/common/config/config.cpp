@@ -2,6 +2,8 @@
 #include "nova_hen/common/config.hpp"
 
 #include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 
 #include "nova_hen/common/fs.hpp"
 #include "nova_hen/common/logging.hpp"

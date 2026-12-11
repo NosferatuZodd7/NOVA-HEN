@@ -5,6 +5,14 @@ protocol version.
 
 ## Unreleased
 
+- PS4 and PS5 payload builds (`nova-hen-ps4.elf`, `nova-hen-ps5.elf`) with the
+  public ps4-payload-sdk v0.9 and ps5-payload-sdk v0.50 releases
+  (`cmake/toolchains/ps4.cmake`, `ps5.cmake`); separate backends using only
+  SDK-declared libc/POSIX calls; everything else reports Unsupported. Build
+  verified only, never run on a console.
+- File helpers in plain POSIX instead of `std::filesystem` (the payload libc
+  lacks symbols libc++'s filesystem needs).
+- CI: console cross-build job with pinned, checksummed SDK releases.
 - Docs: architecture, security threat model, compatibility matrix, baseline
   builds, third-party notices; example config and profiles.
 

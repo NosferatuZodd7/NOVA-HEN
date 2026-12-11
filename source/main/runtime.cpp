@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "nova_hen/runtime.hpp"
 
-#include <filesystem>
-
 #include "nova_hen/common/compatibility.hpp"
+#include "nova_hen/common/fs.hpp"
 
 using nlohmann::json;
 
@@ -19,9 +18,8 @@ const IClock& default_clock() {
 Outcome<std::unique_ptr<Runtime>> Runtime::create(Platform platform, RuntimeOptions opts) {
     using R = Outcome<std::unique_ptr<Runtime>>;
     if (opts.data_dir.empty()) return R::unavailable("data directory not set");
-    std::error_code ec;
-    std::filesystem::create_directories(opts.data_dir, ec);
-    if (ec) return R::backend_error("cannot create data directory: " + ec.message());
+    Status dir_ok = make_dirs(opts.data_dir);
+    if (!dir_ok) return R::from(dir_ok);
     std::unique_ptr<Runtime> rt(new Runtime(std::move(platform), std::move(opts)));
     Runtime& r = *rt;
     const std::string dir = r.opts_.data_dir;
@@ -44,7 +42,7 @@ Outcome<std::unique_ptr<Runtime>> Runtime::create(Platform platform, RuntimeOpti
         if (restored) loaded = r.config_->load();
         if (!loaded) {
             // Last resort: safe defaults, keeping the broken file for inspection.
-            std::filesystem::rename(dir + "/config.json", dir + "/config.json.broken", ec);
+            (void)rename_path(dir + "/config.json", dir + "/config.json.broken");
             loaded = r.config_->load();
             if (!loaded) return R::from(loaded);
         }
@@ -103,11 +101,10 @@ Outcome<std::unique_ptr<Runtime>> Runtime::create(Platform platform, RuntimeOpti
                                             : HealthCheck{"recovery", HealthStatus::Ok, "clean start"};
     });
     diag.add_check([self] {
-        std::error_code e;
-        auto sp = std::filesystem::space(self->opts_.data_dir, e);
-        if (e) return HealthCheck{"storage", HealthStatus::Degraded, "free space unknown"};
-        return sp.available < (16u << 20) ? HealthCheck{"storage", HealthStatus::Failing, "less than 16 MiB free in data dir"}
-                                          : HealthCheck{"storage", HealthStatus::Ok, "data dir writable"};
+        auto free = self->platform_.storage->free_bytes("nova-data");
+        if (!free) return HealthCheck{"storage", HealthStatus::Degraded, "free space unknown: " + free.message()};
+        return free.value() < (16u << 20) ? HealthCheck{"storage", HealthStatus::Failing, "less than 16 MiB free in data dir"}
+                                          : HealthCheck{"storage", HealthStatus::Ok, "data dir has free space"};
     });
     diag.add_report_section("compatibility", [compat] { return to_json(compat); });
     diag.add_report_section("plugins", [self] {

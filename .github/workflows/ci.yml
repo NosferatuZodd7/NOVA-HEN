@@ -69,3 +69,43 @@ jobs:
         run: cmake --build build -j2
       - name: Test
         run: ctest --test-dir build --output-on-failure
+
+  # Cross-build of the console payloads with the public payload SDK releases.
+  # Proves only that they compile and link ("Build verified"); nothing runs on a console.
+  console:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - { name: ps4, var: PS4_PAYLOAD_SDK, repo: ps4-payload-dev/sdk, tag: v0.9, sha256: 3190e88255a72161e5ce2f22a8ae8f638a2c5a9d1ff1e0209ed692d36b4d9ec5 }
+          - { name: ps5, var: PS5_PAYLOAD_SDK, repo: ps5-payload-dev/sdk, tag: v0.50, sha256: 2993a69e52fea04a32bf1753318fc60b3f918ab635bdf946870e7d1849557bb2 }
+    name: console ${{ matrix.target.name }} (build only)
+    env:
+      LLVM_CONFIG: /usr/bin/llvm-config-18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: NOVA-HEN
+      - uses: actions/checkout@v4
+        with:
+          repository: NosferatuZodd7/NOVA-SDK
+          ref: ${{ env.NOVA_SDK_REF }}
+          path: nova-sdk
+      - name: Install LLVM 18 and Ninja
+        run: sudo apt-get update && sudo apt-get install -y clang-18 lld-18 llvm-18 ninja-build
+      - name: Fetch payload SDK
+        run: |
+          curl -sSfL -o sdk.zip "https://github.com/${{ matrix.target.repo }}/releases/download/${{ matrix.target.tag }}/${{ matrix.target.name }}-payload-sdk.zip"
+          echo "${{ matrix.target.sha256 }}  sdk.zip" | sha256sum -c -
+          unzip -q sdk.zip -d "$RUNNER_TEMP"
+      - name: Configure
+        run: >
+          cmake -S NOVA-HEN -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DNOVA_HEN_WERROR=ON
+          -DNOVA_SDK_DIR="$PWD/nova-sdk"
+          -DCMAKE_TOOLCHAIN_FILE="$PWD/NOVA-HEN/cmake/toolchains/${{ matrix.target.name }}.cmake"
+          -D${{ matrix.target.var }}="$RUNNER_TEMP/${{ matrix.target.name }}-payload-sdk"
+      - name: Build
+        run: cmake --build build -j2
+      - name: Check output
+        run: file build/source/platform/${{ matrix.target.name }}/nova-hen-${{ matrix.target.name }}.elf

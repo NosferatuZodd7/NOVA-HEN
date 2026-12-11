@@ -17,7 +17,7 @@ complements GoldHEN, etaHEN or nexHEN instead of replacing them.
 | Bridge: WebSocket transport, pairing, login, per-message MAC, replay protection, scopes, rate limits | Implemented, automated tests passed (host) |
 | Services: jobs, profiles, events, storage, telemetry, plugin manager, recovery, game context, updates | Implemented, automated tests passed (host, simulated platform) |
 | Integration with the NOVA-SDK client (pair, login, calls, events) | Automated test passed (host) |
-| PS4 / PS5 platform backends and console builds | **Not done**: no console toolchain in this tree yet |
+| PS4 / PS5 payloads (`nova-hen-ps4.elf`, `nova-hen-ps5.elf`), separate backends | Build verified (cross-built with ps4/ps5-payload-sdk); games, plugins, telemetry and capture report Unsupported |
 | Hardware | **Never run on a console** |
 
 Everything platform-side is **simulated** in the host build (`source/platform/host`, fixtures in `fixtures/host`).
@@ -42,6 +42,20 @@ Run a simulated Bridge:
 It binds `127.0.0.1` unless `--lan` is given. Protocol v1 has no TLS: on a LAN, use it only on a trusted network.
 The pairing code is printed on stdout.
 
+## Console payloads (build only)
+
+```sh
+cmake -S . -B build-ps5 -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_TOOLCHAIN_FILE=$PWD/cmake/toolchains/ps5.cmake -DPS5_PAYLOAD_SDK=/path/to/ps5-payload-sdk
+cmake --build build-ps5          # -> build-ps5/source/platform/ps5/nova-hen-ps5.elf
+```
+
+The same with `ps4` and `PS4_PAYLOAD_SDK`. SDK releases, versions and checksums are in
+[`docs/BASELINE_BUILDS.md`](docs/BASELINE_BUILDS.md). The payload is meant for a console that already runs a
+homebrew environment; it was never run on one. It keeps its data in `/data/nova`, listens on port 7710 on
+`127.0.0.1` unless `bridge.lan_enabled` is set in `/data/nova/config.json`, prints the pairing code on its
+standard output, and never grants `MANAGE_PLUGINS` or `ADMIN_OPERATIONS` (there is no console approval prompt).
+
 ## Layout
 
 ```
@@ -49,7 +63,8 @@ include/nova_hen/   public headers: bridge, common, core, platform, services
 source/bridge/      auth, capabilities, events, rpc, server, transport
 source/common/      config, core, diagnostics, events, jobs, logging, profiles, compatibility
 source/services/    game_context, plugin_manager, recovery, storage, telemetry, updates
-source/platform/    host (simulated); ps4 and ps5 to come
+source/platform/    host (simulated), ps4, ps5 (payload backends, kept separate)
+cmake/toolchains/   ps4.cmake, ps5.cmake (payload SDK build profiles)
 tests/              unit, security, transport and NOVA-SDK integration tests
 configs/            example config and profiles
 fixtures/host/      fixture for the simulated host platform
@@ -59,6 +74,8 @@ fixtures/host/      fixture for the simulated host platform
 
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — layers, interfaces, request pipeline, data directory
 - [`docs/SECURITY_THREAT_MODEL.md`](docs/SECURITY_THREAT_MODEL.md) — assets, adversaries, no-TLS limitation, mitigations and tests
+- [`docs/BASELINE_BUILDS.md`](docs/BASELINE_BUILDS.md) — exact host and console build commands, toolchain versions, results
+- [`docs/COMPATIBILITY_MATRIX.md`](docs/COMPATIBILITY_MATRIX.md) — what each backend supports, per capability
 - [`CHANGELOG.md`](CHANGELOG.md), [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)
 
 ## Licence

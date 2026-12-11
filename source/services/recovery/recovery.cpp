@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "nova_hen/services/recovery.hpp"
 
-#include <filesystem>
-
 #include "nova_hen/common/fs.hpp"
 
 namespace nova::hen {
@@ -11,9 +9,8 @@ RecoveryService::RecoveryService(std::string data_dir, IRecoveryProvider& provid
     : dir_(std::move(data_dir)), provider_(provider) {}
 
 bool RecoveryService::begin_run() {
-    std::error_code ec;
     const std::string marker = dir_ + "/.running";
-    bool unclean = std::filesystem::exists(marker, ec);
+    bool unclean = path_exists(marker);
     auto prov = provider_.previous_shutdown_clean();
     if (prov && !prov.value()) unclean = true;
     (void)write_file_atomic(marker, "1");
@@ -22,8 +19,7 @@ bool RecoveryService::begin_run() {
 }
 
 void RecoveryService::end_run() {
-    std::error_code ec;
-    std::filesystem::remove(dir_ + "/.running", ec);
+    (void)remove_tree(dir_ + "/.running");
 }
 
 Status RecoveryService::save_last_good(const std::string& file_name) {

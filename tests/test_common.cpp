@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Logging, config (validation + migration), event bus, fs helpers, compatibility.
+#include <unistd.h>
+
 #include <filesystem>
 
 #include "nova_hen/common/compatibility.hpp"
@@ -119,6 +121,32 @@ TEST(safe_paths) {
     CHECK(is_within("/data/nova", "/data/nova/x/y"));
     CHECK(!is_within("/data/nova", "/data/nova2/x"));
     CHECK(!is_within("/data/nova", "/data/nova/../other"));
+}
+
+TEST(posix_fs_helpers) {
+    nht::TempDir d;
+    const std::string base = d.path + "/a/b/c";
+    CHECK(make_dirs(base).is_ok());
+    CHECK(make_dirs(base).is_ok());  // idempotent
+    CHECK(write_file_atomic(base + "/f.txt", "hello").is_ok());
+    CHECK(is_regular_file(base + "/f.txt"));
+    CHECK_EQ(file_size(base + "/f.txt").value(), 5u);
+    CHECK(copy_file(base + "/f.txt", base + "/g.txt").is_ok());
+    CHECK_EQ(read_file(base + "/g.txt").value(), "hello");
+    CHECK_EQ(list_dir(base).value().size(), 2u);
+    CHECK(rename_path(base + "/g.txt", base + "/h.txt").is_ok());
+    CHECK(!path_exists(base + "/g.txt"));
+    // A symlink inside a tree is removed, its target is not followed.
+    CHECK(write_file_atomic(d.path + "/outside.txt", "keep").is_ok());
+    CHECK(::symlink((d.path + "/outside.txt").c_str(), (base + "/link").c_str()) == 0);
+    CHECK(!is_regular_file(base + "/link"));
+    CHECK(remove_tree(d.path + "/a").is_ok());
+    CHECK(!path_exists(d.path + "/a"));
+    CHECK_EQ(read_file(d.path + "/outside.txt").value(), "keep");
+    CHECK(remove_tree(d.path + "/absent").is_ok());
+    CHECK_EQ(parent_dir("/x/y/z"), "/x/y");
+    CHECK_EQ(parent_dir("/x"), "/");
+    CHECK_EQ(parent_dir("x"), "");
 }
 
 TEST(compatibility_host_is_simulated) {

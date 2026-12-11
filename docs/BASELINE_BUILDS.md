@@ -37,14 +37,14 @@ absent. Clang sanitizer builds were not run here because the container has no
 runner's default compiler.
 
 NOVA-SDK's black-box conformance tool, against the simulated host Bridge
-(NOVA-SDK at `2e9013a`):
+(NOVA-SDK at the pinned commit `608526d`, see `NOVA_SDK_COMMIT` in `CMakeLists.txt`):
 
 ```sh
 python3 ../nova-sdk/conformance/run_with_bridge.py --conformance /path/to/nova-conformance \
   -- --limits --revoke-self -- build/nova-bridge-host --port 0 --approve-elevated
 ```
 
-Result: 55 passed, 0 failed, 3 skipped. Skipped: `capabilities.unsupported_rejected`
+Result: 57 passed, 0 failed, 3 skipped. Skipped: `capabilities.unsupported_rejected`
 and `capabilities.unavailable_rejected` (the default fixture has no protocol
 capability in those states; `test_bridge` covers both with its own fixtures),
 and `limits.in_flight` (not observable black-box).

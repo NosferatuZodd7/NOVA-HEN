@@ -22,6 +22,8 @@ protocol version.
   login (`CAPABILITY_UNAVAILABLE`) and reports a failing `rng` health check.
 - Docs: minimum capability set for OrbisLink and OrbisLinkTV in
   `docs/COMPATIBILITY_MATRIX.md`.
+- NOVA-SDK pinned by commit (`NOVA_SDK_COMMIT`, CI `NOVA_SDK_REF`), now
+  `608526d` (MAC with `mac` last, `SESSION_EXPIRED`, params schema).
 - Docs: architecture, security threat model, compatibility matrix, baseline
   builds, third-party notices; example config and profiles.
 

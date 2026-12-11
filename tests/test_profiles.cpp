@@ -82,4 +82,17 @@ TEST(invalid_value_is_rejected_before_writing) {
     CHECK_EQ(store.get().telemetry.poll_interval_ms, 1000);
 }
 
+TEST(shipped_example_config_and_profiles_are_valid) {
+    auto cfg = read_file(std::string(NOVA_HEN_SOURCE_DIR) + "/configs/nova-config.example.json");
+    REQUIRE(cfg.is_ok());
+    CHECK(parse_config_strict(json::parse(cfg.value())).is_ok());
+    nht::TempDir d;
+    ConfigStore store(d.path + "/config.json");
+    REQUIRE(store.load().is_ok());
+    ProfileManager pm(store, std::string(NOVA_HEN_SOURCE_DIR) + "/configs/profiles", nullptr);
+    REQUIRE(pm.load().is_ok());
+    CHECK(pm.get("debugging").is_ok());
+    CHECK(pm.get("no-plugins").is_ok());
+}
+
 NHT_MAIN()

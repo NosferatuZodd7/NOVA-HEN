@@ -51,7 +51,15 @@ source/common/      config, core, diagnostics, events, jobs, logging, profiles, 
 source/services/    game_context, plugin_manager, recovery, storage, telemetry, updates
 source/platform/    host (simulated); ps4 and ps5 to come
 tests/              unit, security, transport and NOVA-SDK integration tests
+configs/            example config and profiles
+fixtures/host/      fixture for the simulated host platform
 ```
+
+## Docs
+
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — layers, interfaces, request pipeline, data directory
+- [`docs/SECURITY_THREAT_MODEL.md`](docs/SECURITY_THREAT_MODEL.md) — assets, adversaries, no-TLS limitation, mitigations and tests
+- [`CHANGELOG.md`](CHANGELOG.md), [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)
 
 ## Licence
 

@@ -1,0 +1,6 @@
+{
+  "id": "debugging",
+  "name": "Debugging",
+  "description": "Verbose logs, faster telemetry. Copy into <data dir>/profiles/ to use.",
+  "settings": {"logging": {"level": "debug"}, "telemetry": {"poll_interval_ms": 500}}
+}

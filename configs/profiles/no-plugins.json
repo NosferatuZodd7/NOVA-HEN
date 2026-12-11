@@ -1,0 +1,6 @@
+{
+  "id": "no-plugins",
+  "name": "No plugins",
+  "description": "Start without loading plugins (takes effect on next start).",
+  "settings": {"plugins": {"autoload": false}}
+}

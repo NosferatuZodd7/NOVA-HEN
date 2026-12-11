@@ -1,0 +1,13 @@
+{
+  "schema_version": 2,
+  "bridge": {
+    "port": 7710,
+    "lan_enabled": false,
+    "lan_bind_address": "0.0.0.0",
+    "max_connections": 8
+  },
+  "logging": {"level": "info", "max_file_bytes": 1048576, "max_files": 3},
+  "security": {"pairing_ttl_s": 120, "pairing_max_attempts": 3, "session_ttl_s": 3600},
+  "plugins": {"autoload": true, "quarantine_after_failures": 3},
+  "telemetry": {"poll_interval_ms": 1000}
+}

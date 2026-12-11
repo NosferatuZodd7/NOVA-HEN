@@ -44,6 +44,7 @@ struct RpcContext {
     std::string remote_address;
     std::string server_nonce;
     const nova::protocol::Request* request = nullptr;
+    std::function<void()> after_send;  // runs once the response has been sent
 };
 
 // Typed accessors over request params; throw INVALID_REQUEST on violations.

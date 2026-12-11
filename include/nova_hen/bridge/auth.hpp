@@ -87,8 +87,8 @@ public:
 
     std::vector<Device> devices() const;
     bool is_active(const std::string& device_id) const;
-    // Revokes and notifies on_revoked (which closes that device's connections).
-    bool revoke(const std::string& device_id);
+    // Revokes; with notify, on_revoked closes that device's connections at once.
+    bool revoke(const std::string& device_id, bool notify = true);
     void set_on_revoked(std::function<void(const std::string&)> fn) { on_revoked_ = std::move(fn); }
 
 private:

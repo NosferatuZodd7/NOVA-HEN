@@ -60,9 +60,11 @@ void register_handlers(Bridge& b) {
                            {"revoked", dev.revoked}});
         return json{{"devices", arr}};
     });
-    rpc.add("auth.devices.revoke", [&b](RpcContext&, const Params& p) {
-        if (!b.auth_.revoke(p.str("device_id", 64))) throw RpcError(ErrorCode::NotFound, "no such device");
-        return json{{"revoked", true}};
+    rpc.add("auth.devices.revoke", [&b](RpcContext& ctx, const Params& p) {
+        std::string id = p.str("device_id", 64);
+        if (!b.auth_.revoke(id, false)) throw RpcError(ErrorCode::NotFound, "no such device");
+        ctx.after_send = [&b, id] { b.close_device(id); };  // answer first, then close (also the caller's own)
+        return json{{"revoked", id}};
     });
 
     // ---- system

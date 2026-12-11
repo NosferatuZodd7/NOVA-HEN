@@ -116,7 +116,7 @@ AuthResult<PairComplete> AuthManager::pair_complete(std::uint64_t conn_id, const
         const std::int64_t now = clock_.mono_ms();
         if (pending_ && pending_->expires_mono <= now) pending_.reset();
         if (!pending_ || pending_->pairing_id != pairing_id || pending_->conn_id != conn_id)
-            return fail<PairComplete>(P::ErrorCode::Unauthenticated, "no such pending pairing (expired or cancelled)");
+            return fail<PairComplete>(P::ErrorCode::NotFound, "no such pending pairing (expired or cancelled)");
         const std::string expected = P::pairing_proof(pending_->code, pairing_id, pending_->client_nonce);
         if (!P::constant_time_equal(expected, proof)) {
             int left = limits_.pairing_max_attempts - ++pending_->attempts;
@@ -190,7 +190,7 @@ bool AuthManager::is_active(const std::string& device_id) const {
     return it != devices_.end() && !it->second.revoked;
 }
 
-bool AuthManager::revoke(const std::string& device_id) {
+bool AuthManager::revoke(const std::string& device_id, bool notify) {
     {
         std::lock_guard<std::mutex> lk(mu_);
         auto it = devices_.find(device_id);
@@ -199,7 +199,7 @@ bool AuthManager::revoke(const std::string& device_id) {
         (void)persist_locked();
     }
     log_.log(LogLevel::Info, "auth", "device revoked: " + device_id);
-    if (on_revoked_) on_revoked_(device_id);
+    if (notify && on_revoked_) on_revoked_(device_id);
     return true;
 }
 

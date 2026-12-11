@@ -90,6 +90,7 @@ private:
     nlohmann::json update_subscriptions(std::uint64_t conn_id, const std::vector<std::string>& patterns, bool add);
     nlohmann::json sessions_json(std::uint64_t only_conn) const;  // 0 = all
     void deliver(const BusEvent& ev);
+    void close_device(const std::string& device_id);  // closes its sessions with 1008
     void add_notification(const std::string& level, const std::string& title, const std::string& message);
 
     BridgeDeps d_;

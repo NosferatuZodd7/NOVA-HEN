@@ -13,6 +13,10 @@ protocol version.
 - File helpers in plain POSIX instead of `std::filesystem` (the payload libc
   lacks symbols libc++'s filesystem needs).
 - CI: console cross-build job with pinned, checksummed SDK releases.
+- Bridge, per the decided contract: `auth.devices.revoke` returns the revoked
+  `device_id` and answers before closing the device's connections (also the
+  caller's); an unknown or expired `pairing_id` on `auth.pair.complete` is
+  `NOT_FOUND` and no longer counts as a failed attempt.
 - Docs: architecture, security threat model, compatibility matrix, baseline
   builds, third-party notices; example config and profiles.
 

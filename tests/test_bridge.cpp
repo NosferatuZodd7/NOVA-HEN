@@ -236,13 +236,19 @@ TEST(admin_device_management_and_revocation) {
     CHECK_EQ(list.size(), 2u);
     for (auto& d : list) CHECK(!d.contains("secret"));
     CHECK_EQ(tv.call("auth.devices.list")["error"]["code"], "PERMISSION_DENIED");
-    CHECK_EQ(admin.call("auth.devices.revoke", {{"device_id", tcred->device_id}})["result"]["revoked"], true);
+    CHECK_EQ(admin.call("auth.devices.revoke", {{"device_id", tcred->device_id}})["result"]["revoked"], tcred->device_id);
     CHECK(tv.conn->closed);
     CHECK_EQ(tv.conn->close_code, 1008);
     CHECK_EQ(admin.call("auth.devices.revoke", {{"device_id", "d-none"}})["error"]["code"], "NOT_FOUND");
     // A revoked device cannot log in again.
     TestClient tv2(env.bridge(), "192.0.2.21");
     CHECK_EQ(TestClient::code_of(tv2.login(*tcred)), "UNAUTHENTICATED");
+    // Revoking itself: the answer arrives before the connection is closed.
+    CHECK(!admin.conn->closed);
+    auto self = admin.call("auth.devices.revoke", {{"device_id", acred->device_id}});
+    CHECK_EQ(self["result"]["revoked"], acred->device_id);
+    CHECK(admin.conn->closed);
+    CHECK_EQ(admin.conn->close_code, 1008);
 }
 
 TEST(device_registry_persists_and_is_private) {

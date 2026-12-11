@@ -39,20 +39,7 @@ Bridge::Bridge(BridgeDeps deps)
       caps_(d_.platform),
       broker_(d_.clock),
       started_mono_(d_.clock.mono_ms()) {
-    auth_.set_on_revoked([this](const std::string& device_id) {
-        std::vector<std::shared_ptr<Session>> victims;
-        {
-            std::lock_guard<std::mutex> lk(mu_);
-            for (auto& [id, s] : sessions_) victims.push_back(s);
-        }
-        for (auto& s : victims) {
-            std::lock_guard<std::mutex> lk(s->mu);
-            if (s->authenticated && s->device_id == device_id) {
-                s->authenticated = false;
-                s->conn->close(P::ws::close_code::PolicyViolation, "device revoked");
-            }
-        }
-    });
+    auth_.set_on_revoked([this](const std::string& device_id) { close_device(device_id); });
     register_handlers(*this);
     bus_sub_ = d_.bus.subscribe("*", [this](const BusEvent& ev) {
         if (ev.name == "system.warning")
@@ -64,6 +51,21 @@ Bridge::Bridge(BridgeDeps deps)
 }
 
 Bridge::~Bridge() { d_.bus.unsubscribe(bus_sub_); }
+
+void Bridge::close_device(const std::string& device_id) {
+    std::vector<std::shared_ptr<Session>> victims;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        for (auto& [id, s] : sessions_) victims.push_back(s);
+    }
+    for (auto& s : victims) {
+        std::lock_guard<std::mutex> lk(s->mu);
+        if (s->authenticated && s->device_id == device_id) {
+            s->authenticated = false;
+            s->conn->close(P::ws::close_code::PolicyViolation, "device revoked");
+        }
+    }
+}
 
 Status Bridge::init() { return auth_.load(); }
 
@@ -228,7 +230,8 @@ P::Response Bridge::handle_auth(Session& s, const P::Request& req) {
         if (req.method == "auth.pair.complete") {
             auto r = auth_.pair_complete(s.id, p.str("pairing_id", 64), p.str("proof", 64));
             if (!r) {
-                login_limiter_.record_failure(s.remote, now);
+                // Only a wrong proof for a live pairing counts; an unknown or expired id is NOT_FOUND.
+                if (r.error.code != ErrorCode::NotFound) login_limiter_.record_failure(s.remote, now);
                 return P::Response::failure(req.id, r.error);
             }
             return P::Response::success(req.id, {{"device_id", r.value->device_id},
@@ -364,6 +367,7 @@ void Bridge::on_text(std::uint64_t conn_id, const std::string& text) {
     if (!r.ok && r.error.code == ErrorCode::Internal)
         d_.log.log(LogLevel::Error, "rpc", "internal error in " + req.method, cid);
     send(*s, r);
+    if (ctx.after_send) ctx.after_send();
 }
 
 }  // namespace nova::hen::bridge

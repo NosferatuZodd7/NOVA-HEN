@@ -128,11 +128,18 @@ empty, so NOVA-HEN follows the NOVA-SDK client parser:
 
 ## Protocol interpretation choices
 
+Decided with NOVA-SDK (checked by its `nova-conformance` tool):
+
+- a pending pairing is bound to the connection that began it; an unknown,
+  expired, cancelled or foreign `pairing_id` is answered `NOT_FOUND` and is not
+  counted as a failed attempt;
+- a wrong proof for a live pairing counts towards the same 5 failures per minute
+  per address as failed logins;
+- `auth.devices.revoke` answers `{"revoked": "<device_id>"}` first, then closes
+  that device's connections with 1008, including the caller's own.
+
 Where PROTOCOL.md is silent NOVA-HEN chose:
 
-- a pending pairing is bound to the connection that began it;
-- failed `auth.pair.complete` attempts also count towards the 5 failed logins per
-  minute per address;
 - privileged scopes are confirmed on the console only after the pairing proof
   was verified, so unauthenticated peers cannot trigger approval prompts;
 - an expired session gets `UNAUTHENTICATED` and the connection is closed (1008),

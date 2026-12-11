@@ -121,9 +121,9 @@ TEST(pairing_lockout_after_three_wrong_proofs) {
     c.call("auth.pair.complete", {{"pairing_id", pid}, {"proof", P::pairing_proof(wrong, pid, nonce)}});
     auto r3 = c.call("auth.pair.complete", {{"pairing_id", pid}, {"proof", P::pairing_proof(wrong, pid, nonce)}});
     CHECK_EQ(r3["error"]["details"]["attempts_left"], 0);
-    // Even the right code is useless now.
+    // Even the right code is useless now: the pairing is gone.
     auto r4 = c.call("auth.pair.complete", {{"pairing_id", pid}, {"proof", P::pairing_proof(env.last_code, pid, nonce)}});
-    CHECK_EQ(r4["error"]["code"], "UNAUTHENTICATED");
+    CHECK_EQ(r4["error"]["code"], "NOT_FOUND");
 }
 
 TEST(pairing_expires_after_120s_and_is_single_and_bound) {
@@ -136,11 +136,29 @@ TEST(pairing_expires_after_120s_and_is_single_and_bound) {
     CHECK_EQ(begin(intruder, P::generate_nonce()), "CONFLICT");  // one pending pairing at most
     // Another connection cannot complete it, even with the right code.
     auto stolen = intruder.call("auth.pair.complete", {{"pairing_id", pid}, {"proof", P::pairing_proof(env.last_code, pid, nonce)}});
-    CHECK_EQ(stolen["error"]["code"], "UNAUTHENTICATED");
+    CHECK_EQ(stolen["error"]["code"], "NOT_FOUND");
     env.clock.advance(120'001);
     auto late = c.call("auth.pair.complete", {{"pairing_id", pid}, {"proof", P::pairing_proof(env.last_code, pid, nonce)}});
-    CHECK_EQ(late["error"]["code"], "UNAUTHENTICATED");
+    CHECK_EQ(late["error"]["code"], "NOT_FOUND");
     CHECK(begin(intruder, P::generate_nonce()).rfind("p-", 0) == 0);  // slot free again
+}
+
+TEST(unknown_pairing_id_is_not_found_and_not_counted) {
+    nht::Env env;
+    REQUIRE(env.rt != nullptr);
+    TestClient c(env.bridge());
+    for (int i = 0; i < 8; ++i)
+        CHECK_EQ(c.call("auth.pair.complete", {{"pairing_id", "p-unknown"}, {"proof", std::string(64, '0')}})["error"]["code"],
+                 "NOT_FOUND");
+    // Wrong proofs for a live pairing do count, together with failed logins (5 per minute).
+    const std::string nonce = P::generate_nonce();
+    std::string pid = begin(c, nonce);
+    std::string wrong = env.last_code == "000000" ? "111111" : "000000";
+    for (int i = 0; i < 3; ++i) c.call("auth.pair.complete", {{"pairing_id", pid}, {"proof", P::pairing_proof(wrong, pid, nonce)}});
+    for (int i = 0; i < 2; ++i)
+        c.call("auth.login", {{"device_id", "d-none"}, {"client_nonce", P::generate_nonce()}, {"proof", std::string(64, '0')}});
+    CHECK_EQ(c.call("auth.pair.complete", {{"pairing_id", "p-unknown"}, {"proof", std::string(64, '0')}})["error"]["code"],
+             "RATE_LIMITED");
 }
 
 TEST(malformed_and_oversized_messages) {

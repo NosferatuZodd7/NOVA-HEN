@@ -106,8 +106,8 @@ NOVA-SDK and, for the consoles, a function declared in a public SDK header.
 | Transport, pairing, login, MAC, replay protection, rate limits | Tested | Build verified | Build verified |
 | `system.info`, `system.status`, `system.capabilities`, `system.health` | Tested | Build verified; firmware and model `Unsupported`, OS release via `sysctl` | Build verified; firmware and model `Unsupported`, OS release via `uname()` |
 | `sessions.*`, `notifications.*`, `jobs.*`, `profiles.*`, `diagnostics.*` (NOVA-owned) | Tested | Build verified | Build verified |
-| `events.subscribe` / NOVA events (`job.*`, `device.*`, `plugin.*`, `system.*`, `update.completed`, `hello`) | Tested | Build verified | Build verified |
-| `game.*`, `storage.changed`, `session.*` events | Tested where the fixture lists them | Unsupported | Unsupported |
+| `events.subscribe` / NOVA events (`job.*`, `device.*`, `session.*`, `plugin.*`, `system.*`, `update.completed`, `hello`) | Tested | Build verified | Build verified |
+| `game.*`, `storage.changed` events | Tested where the fixture lists them | Unsupported | Unsupported |
 | `games.active`, `games.library` | Tested | Unsupported | Unsupported |
 | `plugins.read`, `plugins.manage` | Tested | Unsupported (plugin loading not implemented) | Unsupported (plugin loading not implemented) |
 | `telemetry.metrics` | Tested; fixture metrics marked `estimated` | NOVA's own metrics only; provider metrics unsupported | NOVA's own metrics only; provider metrics unsupported |

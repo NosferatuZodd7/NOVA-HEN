@@ -9,9 +9,9 @@ namespace P = nova::protocol;
 
 namespace {
 // Events NOVA itself emits on every platform.
-const char* kNovaEvents[] = {"hello",         "device.connected", "device.disconnected", "plugin.loaded",
-                             "plugin.failed", "system.warning",   "system.health_changed", "job.started",
-                             "job.progress",  "job.completed",    "job.failed",          "job.cancelled",
+const char* kNovaEvents[] = {"hello", "device.connected", "device.disconnected", "session.started", "session.ended",
+                             "plugin.loaded", "plugin.failed", "system.warning", "system.health_changed",
+                             "job.started", "job.progress", "job.completed", "job.failed", "job.cancelled",
                              "update.completed"};
 }  // namespace
 

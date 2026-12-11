@@ -26,13 +26,13 @@ struct Bridge::Session {
     std::shared_ptr<IConnection> conn;
     std::string remote;
     std::string server_nonce;
-    std::int64_t connected_wall = 0;
     std::atomic<int> in_flight{0};
     std::mutex mu;  // guards everything below
     bool authenticated = false;
     bool closed = false;
-    bool expired = false;  // SESSION_EXPIRED was answered; the next message closes
-    std::string device_id, client_name;
+    bool expired = false;  // SESSION_EXPIRED was answered (and session.ended published); the next message closes
+    std::string device_id, client_name;  // set by a successful login only
+    std::int64_t login_wall = 0;
     ClientKind kind = ClientKind::Tv;
     ScopeSet scopes;
     P::Digest256 key{};
@@ -102,7 +102,6 @@ std::uint64_t Bridge::open(std::shared_ptr<IConnection> conn) {
         rng_ok_ = false;
         s->server_nonce.assign(32, '0');  // keeps the hello well-formed; never used, auth is refused
     }
-    s->connected_wall = d_.clock.wall_ms();
     {
         std::lock_guard<std::mutex> lk(mu_);
         s->id = next_conn_++;
@@ -129,15 +128,17 @@ void Bridge::on_close(std::uint64_t conn_id) {
         sessions_.erase(it);
     }
     auth_.connection_closed(conn_id);
-    bool was_auth;
+    bool ended;
     std::string device;
     {
         std::lock_guard<std::mutex> lk(s->mu);
-        was_auth = s->authenticated;
         device = s->device_id;
+        ended = !device.empty() && !s->expired;  // also after a revocation or a replay close
         s->closed = true;
     }
-    if (was_auth) d_.bus.publish(BusEvent{"device.disconnected", {{"device_id", device}}});
+    // Published from the connection's own thread, like session.started, so the two never swap.
+    if (ended) d_.bus.publish(BusEvent{"session.ended", {{"session_id", "c" + std::to_string(conn_id)}, {"device_id", device}}});
+    if (!device.empty()) d_.bus.publish(BusEvent{"device.disconnected", {{"device_id", device}}});
     d_.log.log(LogLevel::Info, "bridge", "connection closed", "c" + std::to_string(conn_id));
 }
 
@@ -209,18 +210,16 @@ json Bridge::sessions_json(std::uint64_t only) const {
             if (!only || id == only) all.push_back(s);
     }
     json arr = json::array();
+    const std::int64_t now = d_.clock.mono_ms();
     for (auto& s : all) {
         std::lock_guard<std::mutex> lk(s->mu);
-        json o = {{"session_id", "c" + std::to_string(s->id)},
-                  {"authenticated", s->authenticated},
-                  {"active", true},
-                  {"started_at", iso8601(s->connected_wall)}};
-        if (s->authenticated) {
-            o["device_id"] = s->device_id;
-            o["client_name"] = s->client_name;
-            o["client_kind"] = std::string(P::to_string(s->kind));
-        }
-        arr.push_back(o);
+        if (!s->authenticated || now >= s->expires_mono) continue;  // valid sessions only, as deliver() decides
+        arr.push_back({{"session_id", "c" + std::to_string(s->id)},
+                       {"device_id", s->device_id},
+                       {"client_name", s->client_name},
+                       {"client_kind", std::string(P::to_string(s->kind))},
+                       {"started_at", iso8601(s->login_wall)},
+                       {"active", true}});
     }
     return arr;
 }
@@ -277,6 +276,7 @@ P::Response Bridge::handle_auth(Session& s, const P::Request& req) {
         s.key = r.value->session_key;
         s.last_seq = 0;
         s.expires_mono = now + r.value->session_ttl_ms;
+        s.login_wall = d_.clock.wall_ms();
         return P::Response::success(req.id, {{"session_expires_in_ms", r.value->session_ttl_ms},
                                              {"granted_scopes", s.scopes.to_strings()},
                                              {"capabilities", caps_.manifest(s.scopes)}});
@@ -347,6 +347,7 @@ void Bridge::on_text(std::uint64_t conn_id, const std::string& text) {
             s->authenticated = false;
             s->expired = true;
             lk.unlock();
+            d_.bus.publish(BusEvent{"session.ended", {{"session_id", cid}, {"device_id", s->device_id}}});
             return send(*s, P::Response::failure(req.id, ErrorInfo::make(ErrorCode::SessionExpired,
                                                                          "session expired: reconnect and log in again")));
         }
@@ -364,9 +365,11 @@ void Bridge::on_text(std::uint64_t conn_id, const std::string& text) {
     if (req.method == "auth.pair.begin" || req.method == "auth.pair.complete" || req.method == "auth.login") {
         P::Response r = handle_auth(*s, req);
         lk.unlock();
-        if (r.ok && req.method == "auth.login")
+        if (r.ok && req.method == "auth.login") {
             d_.bus.publish(BusEvent{"device.connected", {{"device_id", s->device_id}, {"client_name", s->client_name},
                                                          {"client_kind", std::string(P::to_string(s->kind))}}});
+            d_.bus.publish(BusEvent{"session.started", {{"session_id", cid}, {"device_id", s->device_id}}});
+        }
         return send(*s, r);
     }
     if (s->authenticated && m->scope && !s->scopes.has(*m->scope)) {

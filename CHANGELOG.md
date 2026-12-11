@@ -5,6 +5,13 @@ protocol version.
 
 ## Unreleased
 
+- Bridge emits `session.started` and `session.ended` (`{session_id, device_id}`);
+  the manifest reports `events.session.started` / `events.session.ended`
+  supported. `sessions.list` now lists only valid sessions (no connections
+  without login, none expired or revoked), always with `device_id`,
+  `client_name`, `client_kind`, and `started_at` = login time; the extra
+  `authenticated` field is gone. `device.disconnected` is now also published
+  when a revocation, replay check or expiry ended the connection.
 - Docs and console messages present the product as the NOVA Runtime: not a
   homebrew enabler or activator, running on a console already in homebrew state
   by any activator, and depending on none. The repository slug `NOVA-HEN` and the

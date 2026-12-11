@@ -253,6 +253,76 @@ TEST(admin_device_management_and_revocation) {
     CHECK_EQ(admin.conn->close_code, 1008);
 }
 
+TEST(session_events_and_sessions_list) {
+    nht::Env env;
+    env.approve = true;
+    REQUIRE(env.rt != nullptr);
+    // `old` logs in first, so its hour ends while the observer's session is still valid.
+    TestClient old(env.bridge(), "192.0.2.30");
+    auto ocred = old.pair(env, "tv");
+    REQUIRE(TestClient::code_of(old.login(*ocred)) == "OK");
+    const std::string old_sid = old.call("sessions.getActive")["result"]["session_id"];
+    env.clock.advance(1'000);
+    TestClient obs(env.bridge());
+    auto obs_cred = obs.pair(env, "desktop", {"READ_SYSTEM", "ADMIN_OPERATIONS"});
+    REQUIRE(obs_cred.has_value());
+    auto login = obs.login(*obs_cred);
+    REQUIRE(TestClient::code_of(login) == "OK");
+    int supported = 0;
+    for (auto& cap : login["result"]["capabilities"])
+        if (cap["id"] == "events.session.started" || cap["id"] == "events.session.ended") supported += cap["supported"] == true;
+    CHECK_EQ(supported, 2);
+    obs.call("events.subscribe", {{"events", {"session.*", "device.disconnected"}}});
+    auto count = [&](const std::string& event, const std::string& key, const std::string& value) {
+        int n = 0;
+        for (auto& ev : obs.events(event)) n += ev["payload"][key] == value;
+        return n;
+    };
+
+    // session.started names the session as sessions.list does; a connection without login is no session.
+    TestClient anon(env.bridge(), "192.0.2.31");
+    std::string a_sid, a_dev;
+    {
+        TestClient a(env.bridge(), "192.0.2.32");
+        auto acred = a.pair(env, "tv");
+        REQUIRE(TestClient::code_of(a.login(*acred)) == "OK");
+        a_sid = a.call("sessions.getActive")["result"]["session_id"];
+        a_dev = acred->device_id;
+        auto started = obs.events("session.started");
+        REQUIRE(started.size() == 1);
+        CHECK_EQ(started[0]["payload"]["session_id"], a_sid);
+        CHECK_EQ(started[0]["payload"]["device_id"], a_dev);
+        auto list = obs.call("sessions.list")["result"]["sessions"];
+        CHECK_EQ(list.size(), 3u);  // old, obs, a
+        for (auto& s : list) CHECK(s.contains("device_id") && s["active"] == true && s["started_at"].is_string());
+    }  // a's connection closes
+    CHECK_EQ(count("session.ended", "session_id", a_sid), 1);
+    CHECK_EQ(count("device.disconnected", "device_id", a_dev), 1);
+
+    // Revocation: gone from sessions.list at once; session.ended when its connection has closed.
+    TestClient r(env.bridge(), "192.0.2.33");
+    auto rcred = r.pair(env, "tv");
+    REQUIRE(TestClient::code_of(r.login(*rcred)) == "OK");
+    const std::string r_sid = r.call("sessions.getActive")["result"]["session_id"];
+    CHECK_EQ(TestClient::code_of(obs.call("auth.devices.revoke", {{"device_id", rcred->device_id}})), "OK");
+    CHECK(r.conn->closed);
+    CHECK_EQ(obs.call("sessions.list")["result"]["sessions"].size(), 2u);
+    env.bridge().on_close(r.id);  // what the transport does once the socket is closed
+    CHECK_EQ(count("session.ended", "session_id", r_sid), 1);
+    CHECK_EQ(count("device.disconnected", "device_id", rcred->device_id), 1);
+
+    // Expiry: unlisted once the hour is over; session.ended when a signed request finds it expired, and only once.
+    env.clock.advance(3600'000 - 1'000);
+    CHECK_EQ(obs.call("sessions.list")["result"]["sessions"].size(), 1u);
+    CHECK_EQ(count("session.ended", "session_id", old_sid), 0);
+    CHECK_EQ(old.call("system.getStatus")["error"]["code"], "SESSION_EXPIRED");
+    CHECK_EQ(count("session.ended", "session_id", old_sid), 1);
+    env.bridge().on_close(old.id);
+    CHECK_EQ(count("session.ended", "session_id", old_sid), 1);
+    CHECK_EQ(count("device.disconnected", "device_id", ocred->device_id), 1);
+    CHECK_EQ(obs.events("session.started").size(), 2u);  // a and r; nothing for anon
+}
+
 TEST(device_registry_persists_and_is_private) {
     nht::Env env;
     REQUIRE(env.rt != nullptr);

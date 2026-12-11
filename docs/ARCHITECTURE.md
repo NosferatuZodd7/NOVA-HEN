@@ -155,8 +155,19 @@ Where PROTOCOL.md is silent the NOVA Runtime chose:
 - privileged scopes are confirmed on the console only after the pairing proof
   was verified, so unauthenticated peers cannot trigger approval prompts;
 - at most 64 subscription patterns per connection (`INVALID_REQUEST` above);
-- `session.started` / `session.ended` (defined since NOVA-SDK `608526d`) are not
-  emitted yet; the manifest lists them as unsupported.
+- `session.started` `{session_id, device_id}` is published at login, after
+  `device.connected`. `session.ended` follows once per session: when a correctly
+  signed request finds it expired (before the `SESSION_EXPIRED` answer), else
+  when its connection closes (also after a revocation or a replay close). An
+  idle expired session therefore ends when it next sends or disconnects; there
+  is no timer. Both are published from the connection's own thread, so they
+  never arrive in the wrong order;
+- `sessions.list` lists only valid sessions (logged in, not expired, not
+  revoked; the same test as event delivery), `session_id` as in the events,
+  `started_at` the login time. Connections that have not logged in are not
+  sessions;
+- `device.disconnected` follows every `device.connected`, whatever closed the
+  connection.
 
 ## Adding a platform backend
 

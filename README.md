@@ -29,6 +29,12 @@ not instead of them.
 
 Everything platform-side is **simulated** in the host build (`source/platform/host`, fixtures in `fixtures/host`).
 
+## Hardware verification
+
+Nothing has run on a PS4 or PS5 yet. [`docs/HARDWARE_TEST_PLAN.md`](docs/HARDWARE_TEST_PLAN.md) is the
+step-by-step plan for a real console (loading, LAN binding, conformance from a PC, app checks, a results
+template); a capability becomes Device verified only from its filled-in results.
+
 ## Build and test (host)
 
 ```sh
@@ -82,6 +88,7 @@ fixtures/host/      fixture for the simulated host platform
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — layers, interfaces, request pipeline, data directory
 - [`docs/SECURITY_THREAT_MODEL.md`](docs/SECURITY_THREAT_MODEL.md) — assets, adversaries, no-TLS limitation, mitigations and tests
 - [`docs/BASELINE_BUILDS.md`](docs/BASELINE_BUILDS.md) — exact host and console build commands, toolchain versions, results
+- [`docs/HARDWARE_TEST_PLAN.md`](docs/HARDWARE_TEST_PLAN.md) — the PS4/PS5 hardware test plan and results template
 - [`docs/COMPATIBILITY_MATRIX.md`](docs/COMPATIBILITY_MATRIX.md) — the minimum capability set for the apps, the maintainer's priorities mapped to v1, and what each backend supports
 - [`CHANGELOG.md`](CHANGELOG.md), [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)
 

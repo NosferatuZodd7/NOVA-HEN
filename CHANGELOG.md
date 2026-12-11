@@ -5,6 +5,9 @@ protocol version.
 
 ## Unreleased
 
+- `docs/HARDWARE_TEST_PLAN.md`: the step-by-step PS4/PS5 hardware test plan
+  with a results template (nothing has run on a console yet). CI's console job
+  now publishes each ELF with its SHA-256 as an artifact.
 - Bridge emits `session.started` and `session.ended` (`{session_id, device_id}`);
   the manifest reports `events.session.started` / `events.session.ended`
   supported. `sessions.list` now lists only valid sessions (no connections

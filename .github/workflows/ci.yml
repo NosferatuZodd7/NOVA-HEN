@@ -119,3 +119,14 @@ jobs:
         run: cmake --build build -j2
       - name: Check output
         run: file build/source/platform/${{ matrix.target.name }}/nova-hen-${{ matrix.target.name }}.elf
+      # For docs/HARDWARE_TEST_PLAN.md: the ELF to send, with its checksum.
+      - name: Checksum
+        working-directory: build/source/platform/${{ matrix.target.name }}
+        run: sha256sum nova-hen-${{ matrix.target.name }}.elf | tee nova-hen-${{ matrix.target.name }}.elf.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nova-hen-${{ matrix.target.name }}-elf
+          path: |
+            build/source/platform/${{ matrix.target.name }}/nova-hen-${{ matrix.target.name }}.elf
+            build/source/platform/${{ matrix.target.name }}/nova-hen-${{ matrix.target.name }}.elf.sha256
+          if-no-files-found: error

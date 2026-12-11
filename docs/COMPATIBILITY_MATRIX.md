@@ -9,6 +9,10 @@ platform; **Build verified** = compiles and links for the console, never run;
 **Unsupported** = the backend reports `Unsupported` / `CAPABILITY_UNSUPPORTED`.
 No row is device verified.
 
+Hardware verification: nothing has run on a console yet. A row becomes Device
+verified for a console only through [HARDWARE_TEST_PLAN.md](HARDWARE_TEST_PLAN.md)
+and its filled-in results.
+
 ## Targets
 
 | Target | Detected when | Status |

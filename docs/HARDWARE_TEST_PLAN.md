@@ -1,0 +1,311 @@
+# Hardware test plan (PS4 and PS5)
+
+The NOVA Runtime has **never run on a console**. Every console statement in
+this repository is "Build verified": the payloads compile and link, nothing
+more. This plan is the step-by-step run on a real PS4 and a real PS5 that turns
+a row into **Device verified**, per console. Run it on each console separately
+and fill in one results sheet per console ([section 8](#8-results-template)).
+
+What this plan does not contain: any step that puts a console into homebrew
+state. The NOVA Runtime is not an activator and does not include one. If the
+console is not already in homebrew state by an activator you use, stop here.
+
+Examples use documentation addresses only: the PC is `192.0.2.10`, the PS4
+`192.0.2.20`, the PS5 `192.0.2.21`. Replace them with your own when running,
+never in anything you share ([section 9](#9-privacy-when-reporting)).
+
+## Per-console values
+
+| | PS4 | PS5 |
+|---|---|---|
+| ELF to send | `nova-hen-ps4.elf` | `nova-hen-ps5.elf` |
+| CI artifact | `nova-hen-ps4-elf` | `nova-hen-ps5-elf` |
+| Payload SDK (build) | ps4-payload-sdk v0.9 | ps5-payload-sdk v0.50 |
+| SDK deploy tool (optional) | `orbis-deploy` | `prospero-deploy` |
+| Start banner | `NOVA Runtime (PS4): Bridge listening on port 7710` | `NOVA Runtime (PS5): Bridge listening on port 7710` |
+| Platform in the log | `ps4` | `ps5` |
+
+Both use the data directory `/data/nova` and TCP port 7710. Never send one
+console's ELF to the other.
+
+## 1. Prerequisites
+
+### 1.1 Console
+
+- A PS4 or PS5 you own, already in homebrew state by any activator (GoldHEN,
+  etaHEN, nexHEN or another). Write down the activator and its version.
+- A private network you control (home LAN). No guest or public Wi-Fi, and no
+  router port forwarding to the console.
+- No autoload of NOVA configured in the activator during the test, so that a
+  reboot always ends it.
+
+### 1.2 A way to load an ELF
+
+The activator provides this; NOVA does not. What matters for this plan is what
+the loader offers, not which activator it comes from:
+
+| Loader kind | How the ELF gets there | Can the plan be completed? |
+|---|---|---|
+| Network ELF loader | The PC sends the file over TCP to the port the activator documents. Use that port. For reference, the payload SDKs' deploy tools default to 9021, the port of the ELF loader their samples target; other loaders listen elsewhere. | Yes, if the loader sends the payload's output (stdout and stderr) back over the same connection. |
+| On-console menu loader | The ELF is picked from console storage or USB. | Only in part: start-up can be checked through the log file, but the pairing code (below) cannot be read, so every pairing step is **Blocked**. |
+
+The pairing code is printed **only** on the payload's standard output, which a
+network loader usually sends back to the PC. NOVA never shows it on screen (no
+notification API is declared in the payload SDK headers) and never writes it to
+klog (klog is commonly readable from the LAN).
+
+### 1.3 Activator services used by the plan
+
+- File access to `/data/nova` (usually the activator's FTP server; port as the
+  activator documents it, OrbisLink's default is 2121): to read the log, edit
+  `config.json` and clean up.
+- A klog viewer, if the activator has klog (OrbisLink's Logs page works): to
+  confirm NOVA writes nothing there.
+
+### 1.4 PC
+
+- Linux or macOS (on Windows, WSL). `socat`, or the payload SDK's deploy tool
+  (it runs `socat`), and `sha256sum` (macOS: `shasum -a 256`).
+- `nova-conformance`, built from the NOVA-SDK commit this repository pins
+  (`NOVA_SDK_COMMIT` in `CMakeLists.txt`), as CI does:
+
+  ```sh
+  git -C nova-sdk checkout <NOVA_SDK_COMMIT>
+  cmake -S nova-sdk -B build-sdk -DCMAKE_BUILD_TYPE=Release -DNOVA_BUILD_CONFORMANCE=ON \
+    -DNOVA_BUILD_TESTS=OFF -DNOVA_BUILD_EXAMPLES=OFF -DNOVA_BUILD_MOCK_BRIDGE=OFF -DNOVA_BUILD_C_API=OFF -DNOVA_INSTALL=OFF
+  cmake --build build-sdk -j2 --target nova-conformance
+  ```
+
+- OrbisLink built with `-DORBISLINK_WITH_NOVA=ON` at the same NOVA-SDK commit
+  (client and Bridge on different SDK commits may not accept each other's
+  message signatures).
+
+### 1.5 The ELF and its checksum
+
+From CI: open the CI run of the commit under test, section **Artifacts**, and
+download `nova-hen-ps4-elf` or `nova-hen-ps5-elf`, or
+`gh run download <run-id> -n nova-hen-ps5-elf`. The zip holds the ELF and
+`nova-hen-ps5.elf.sha256`. GitHub keeps artifacts for a limited time; rebuild
+locally when one has expired.
+
+From a local build (commands in [BASELINE_BUILDS.md](BASELINE_BUILDS.md)):
+the file is `source/platform/ps5/nova-hen-ps5.elf` in the build directory
+(`ps4` likewise). Create its checksum file with
+`sha256sum nova-hen-ps5.elf > nova-hen-ps5.elf.sha256`.
+
+Check, in the folder that holds both files:
+
+```sh
+sha256sum -c nova-hen-ps5.elf.sha256     # expect: nova-hen-ps5.elf: OK
+file nova-hen-ps5.elf                    # expect: ELF 64-bit LSB pie executable, x86-64 ...
+```
+
+On macOS use `shasum -a 256 -c`. Record the commit and the full checksum in the
+results, and send exactly that file.
+
+## 2. Loading and first signs
+
+| ID | Step | Expected |
+|---|---|---|
+| L1 | Start the activator's loader as it documents. Send the ELF from terminal **A** and keep it open: `prospero-deploy -h 192.0.2.21 -p <loader port> nova-hen-ps5.elf`, or the same with `socat -t 9999999 - TCP:192.0.2.21:<loader port> < nova-hen-ps5.elf` (`orbis-deploy` and `192.0.2.20` for the PS4). | Terminal A shows the lines below. |
+| L2 | Read terminal A. | Log lines (timestamps differ, order may vary), then the banner:<br>`... info [runtime] NOVA runtime ready on platform ps5 (unlisted)`<br>`... info [transport] listening on 127.0.0.1:7710`<br>`NOVA Runtime (PS5): Bridge listening on port 7710`<br>`unlisted` is expected: the payload cannot read the firmware version ([COMPATIBILITY_MATRIX.md](COMPATIBILITY_MATRIX.md)). |
+| L3 | If start-up fails instead. | One line and the payload exits: `NOVA: runtime failed: <reason>` or `NOVA: bridge failed: <reason>`. Record it (redacted) as Fail. |
+| L4 | From the PC, try `192.0.2.21:7710` (for example `orbislink-cli services --host 192.0.2.21`). | NOVA does **not** answer: by default it binds `127.0.0.1` only. |
+| L5 | List `/data/nova` with the activator's file access. | The files below; nothing written anywhere else. |
+| L6 | Read `/data/nova/logs/nova.log`. | The same log lines as terminal A. This is also how to check start-up with a loader that shows no output. |
+
+Files NOVA writes, all under `/data/nova` (some appear only once used):
+
+| Path | Content |
+|---|---|
+| `config.json` | Settings; written with defaults on first start. `config.json.broken` only if it was ever unreadable |
+| `recovery/config.json.last-good` | Last config that loaded |
+| `.running` | Present while NOVA runs; left behind by an unclean end |
+| `devices.json` | Paired devices **with their secrets**: never share it |
+| `logs/nova.log`, `nova.log.1` ... `.3` | Log, rotated at 1 MiB |
+| `jobs.json`, `diagnostics/report-*.json` | Jobs and diagnostic reports (the conformance run creates some) |
+| `profiles/`, `plugins/state.json`, `updates/` | Profiles, plugin state, staged updates |
+
+### Stopping it
+
+- NOVA stops cleanly on SIGTERM or SIGINT: it closes clients with code 1001,
+  logs `stopped cleanly` and removes `/data/nova/.running`.
+- A console has no shell to send a signal from. If the activator has a
+  function that ends a payload process, use it and note what it says it sends.
+  Otherwise reboot or power off the console: the payload is not installed and
+  starts again only when sent again.
+- After any unclean end (kill without the signals above, reboot, crash, rest
+  mode that ends the process) the next start logs
+  `previous run did not shut down cleanly: safe mode`, and `system.getHealth`
+  reports `recovery` degraded. That is expected, not a failure. On the
+  consoles it only skips plugin autoload, which is Unsupported there anyway,
+  and it clears after a clean stop.
+
+### If it crashes or the console hangs
+
+Power the console off the usual way (hold the power button if it does not
+respond) and start it again. Nothing of NOVA stays in memory, and nothing
+persists beyond the files above. Save terminal A's output and
+`logs/nova.log*` for the report (redacted, [section 9](#9-privacy-when-reporting)).
+To reset NOVA completely, delete `/data/nova` while NOVA is not running.
+
+## 3. Network exposure: LAN binding for the test
+
+Steps from the PC need the Bridge on the LAN, which is off by default. Protocol
+v1 has no TLS: anyone on the same network can read the traffic, and a passive
+observer of a pairing learns the device secret
+([SECURITY_THREAT_MODEL.md](SECURITY_THREAT_MODEL.md)). Enable it only on the
+private network from 1.1, only for the test.
+
+| ID | Step | Expected |
+|---|---|---|
+| N1 | Stop NOVA. Download `/data/nova/config.json` (the first start created it). | |
+| N2 | In `"bridge"`, set `"lan_enabled": true` and set `"lan_bind_address"` to the console's own IPv4 address, for example `"192.0.2.21"`. Leave `"port": 7710`. | The default `"0.0.0.0"` would listen on every interface. |
+| N3 | Upload it back and send the ELF again. | `... warn [transport] LAN access enabled: traffic is not encrypted (no TLS in protocol v1)` and `... info [transport] listening on 192.0.2.21:7710`. An invalid value is replaced by its default with a `[config]` warning: a mistyped address means `0.0.0.0`, so read the `listening on` line. An address the console does not have makes start-up fail with `cannot listen on ...`. |
+| N4 | From the PC: `orbislink-cli services --host 192.0.2.21`. | The NOVA Bridge on 7710 answers. |
+| N5 | After the test: stop NOVA, set `"lan_enabled": false` (or delete `config.json`, which resets every setting on the next start), start it again. | `listening on 127.0.0.1:7710`, no LAN warning; N4 no longer reaches it. |
+
+Config changes take effect only on the next start. Keep a copy of the original
+file; a file that does not parse is replaced by the last good copy at start.
+
+## 4. Protocol checks from a PC (nova-conformance)
+
+Use two terminals: **A** shows the payload's output (section 2), **B** runs the
+tool. Do not pair anything else while it runs: one pairing at a time.
+
+```sh
+nova-conformance ws://192.0.2.21:7710/nova/v1 --code-stdin
+```
+
+When the tool asks for the code ("shown on the console"), read it in terminal
+A: `NOVA pairing code for 'nova-conformance': <6 digits>`. Type it in B within
+120 seconds (the pairing expires).
+
+Flags on hardware:
+
+| Flag | Use on a console |
+|---|---|
+| `--code-stdin` | Yes. Prefer it to `--code-file`, which takes the last 6-digit number in a file and could pick up a number from a log line. |
+| `--limits` | Safe, but disruptive: an oversized frame, 30 pipelined requests, a burst past the rate limit, then wrong pairing proofs and wrong logins. The last two block pairing **and** login from the PC's address for about a minute (5 failed attempts per minute per address). Other addresses are not affected and nothing persists across a restart. Terminal A shows a few more pairing-code lines meanwhile; they need no input. Run once without it, then once with it, and wait two minutes before pairing OrbisLink from the same PC. |
+| `--revoke-self` | Omit. It needs `ADMIN_OPERATIONS`, which only a console approval prompt can grant; the console backends have none, so the scope is never granted and the check is skipped. |
+| `--json` | Optional, for a report file. |
+
+Expected: exit status 0 and **0 failed**. Expected skips on a console:
+
+| Check | Why |
+|---|---|
+| `limits.in_flight` | Never observable from outside (same on the host). |
+| `auth.revoke_self` | No `ADMIN_OPERATIONS` on the consoles (on the host it passes with `--approve-elevated`). |
+| `capabilities.unavailable_rejected` | No capability is supported but unavailable on the consoles; if one is, the check runs and must pass. |
+
+`capabilities.unsupported_rejected`, skipped on the host, should run and pass
+on a console: games and plugins are Unsupported there. With `--limits`, the
+passed count is therefore expected to equal the host reference run of the same
+tool build ([BASELINE_BUILDS.md](BASELINE_BUILDS.md): 57 at the pinned
+`608526d`). Record any difference as a finding. Without `--limits` the
+`limits.*` checks do not run.
+
+The run leaves the device `nova-conformance` paired and some diagnostic
+reports behind; [section 7](#7-clean-up) removes them.
+
+## 5. App checks
+
+### 5.1 OrbisLink (desktop)
+
+The OrbisLink CLI and app say the console "shows" the code. With NOVA the code
+is in terminal A (section 1.2), not on the TV.
+
+| ID | Step | Expected |
+|---|---|---|
+| A1 | `orbislink-cli services --host 192.0.2.21` | The environment, the activator's services as they answer, and the NOVA Bridge on 7710. |
+| A2 | Pair: `orbislink-cli nova-pair --host 192.0.2.21` and type the code from terminal A, or in the app: Settings → Consoles → *Status of the console in use* → **Pair with NOVA…**. | Paired. Terminal A shows the code line; `nova.log` shows `pairing started` and `device paired`, never the code. |
+| A3 | Pairing errors: a wrong code; three wrong codes; waiting more than 120 s. | "Wrong code" (the pairing stays); cancelled after three; expired. Each wrong code counts towards the per-address limit. |
+| A4 | Status: `orbislink-cli nova-status --host 192.0.2.21`, and the app's **NOVA** line. | Login works. Manifest: `games.*` and `plugins.*` Unsupported; `telemetry.metrics` with NOVA's own metrics only; `events.session.started`, `events.session.ended`, `events.device.connected`, `events.device.disconnected` supported. No privileged scope (`MANAGE_PLUGINS`, `ADMIN_OPERATIONS`) is granted: the consoles have no approval prompt. |
+| A5 | Events: subscribe to `session.*` and `device.*`, then log a second client in and out. | `device.connected {device_id, client_name, client_kind}`, then `session.started {session_id, device_id}`; on close `session.ended`, then `device.disconnected`. `session_id` matches `sessions.list`. **Not run** until a client shows NOVA events: OrbisLink lists them as pending. |
+| A6 | Log: watch terminal A and `logs/nova.log` during A2 and A4; keep the activator's klog viewer open. | NOVA's lines (connections, logins, pairing) appear in both, with the client's address and name (redact them). The pairing code appears only in terminal A: **never** in `nova.log` or klog. |
+| A7 | Revoke. | Revoking through the API needs `ADMIN_OPERATIONS`, never granted on a console: `auth.devices.revoke` answers `PERMISSION_DENIED` (the conformance run checks this too). On a console a pairing is removed by stopping NOVA and deleting `/data/nova/devices.json` (every pairing goes). After the restart, `nova-status` is refused (`UNAUTHENTICATED`). OrbisLink's **Forget the pairing** only drops the PC's copy. |
+| A8 | Rest mode and wake: with NOVA running and a client logged in, put the console in rest mode, wait one minute, wake it (controller, or Remote Play wake from OrbisLink). | Not known yet; record what happens. Does 7710 answer after wake (A1)? Does `nova-status` log in? Is terminal A's connection still open? Any new lines in `nova.log`? If NOVA is gone, send it again: expect the safe-mode line (section 2) and pairings still in place. Remote Play wake never depends on NOVA. |
+| A9 | Beside the activator's services: with its FTP, installer, klog and ELF loader running, use each once (FTP listing, installer status, klog output, loader accepting the ELF in L1) while NOVA runs. | All keep working. NOVA uses only TCP 7710; OrbisLink's defaults for the others are FTP 2121, installer 12800, klog 3232 or 9081, ELF loader 9021 or 9090. NOVA never touches the activator's files. |
+| A10 | Port conflict: send the ELF a second time while NOVA runs. | The second copy prints `NOVA: bridge failed: cannot listen on <address>:7710: <reason>` and exits; the first keeps answering (A4). Known issue: the second copy also removes the first copy's `.running` marker, so an unclean end of the first is not reported at the next start. If another program holds 7710, set `"bridge": {"port": <1024-65535>}` in `config.json` and pass `--nova-port` to OrbisLink and the new port to `nova-conformance`. |
+
+### 5.2 OrbisLinkTV
+
+Once OrbisLinkTV is wired to NOVA: A2, A4, A5 and A6 as a TV client (default
+TV scopes). Until then: **Not run**.
+
+## 6. What counts as verified
+
+A row of [COMPATIBILITY_MATRIX.md](COMPATIBILITY_MATRIX.md) becomes Device
+verified for a console only from a filled-in results sheet, when the steps that
+exercise it pass on that console (the transport and protocol rows need L1–L6,
+N1–N5 and a section 4 run with 0 failed). Steps Not run or Blocked leave their
+rows as they are. A Fail stays a Fail until a fix is tested again on the same
+console. Nothing about one console carries over to the other.
+
+## 7. Clean-up
+
+1. Stop NOVA (section 2). If NOVA stays on the console, turn LAN off (N5).
+2. Remove the test pairings, including `nova-conformance`: delete
+   `/data/nova/devices.json` while NOVA is not running, and **Forget the
+   pairing** in OrbisLink.
+3. To remove NOVA completely, delete `/data/nova`. NOVA wrote nothing else.
+
+## 8. Results template
+
+Copy this per console. Placeholders only: never serial numbers, MAC addresses,
+console or account IDs, or real IP addresses.
+
+```text
+Console:            <PS4 | PS5>, model <model number, no serial>
+Firmware:           <x.yy>
+Activator:          <name> <version>
+Loader:             <network ELF loader | menu loader>, port <as documented>, output forwarded <yes | no>
+NOVA-HEN commit:    <40 hex>
+ELF:                <nova-hen-ps4.elf | nova-hen-ps5.elf>, sha256 <64 hex>, from <CI artifact | local build>
+NOVA-SDK commit:    <40 hex> (nova-conformance, OrbisLink)
+OrbisLink commit:   <40 hex>
+PC OS:              <name version>
+Network:            private LAN, console 192.0.2.x, PC 192.0.2.x
+Date:               <YYYY-MM-DD>
+```
+
+| ID | Result (Pass / Fail / Blocked / Not run) | Notes |
+|---|---|---|
+| L1 load | | |
+| L2 banner and log lines | | |
+| L3 start-up errors (if any) | | |
+| L4 loopback only by default | | |
+| L5 files only in /data/nova | | |
+| L6 nova.log | | |
+| N1–N3 LAN on | | |
+| N4 reachable from the PC | | |
+| N5 LAN off again | | |
+| Conformance, no `--limits` | | passed / failed / skipped, skipped ids |
+| Conformance, `--limits` | | passed / failed / skipped, skipped ids |
+| A1 services | | |
+| A2 pairing | | |
+| A3 pairing errors | | |
+| A4 status and manifest | | |
+| A5 events | | |
+| A6 log, code never in nova.log or klog | | |
+| A7 revoke | | |
+| A8 rest mode and wake | | |
+| A9 activator services beside NOVA | | |
+| A10 port conflict | | |
+| Clean-up done | | |
+
+## 9. Privacy when reporting
+
+- Never share MAC addresses, PSIDs or other console IDs, account IDs or online
+  IDs, serial numbers, real IP addresses, `devices.json`, device secrets,
+  session keys or pairing codes, nor screenshots or photos that show any of
+  them (settings and system information screens, user profiles).
+- Use `192.0.2.x` for addresses in anything you share.
+- NOVA masks secret-like values in its log, but logs client addresses and
+  client names as they are. Before sharing terminal output or `nova.log`,
+  replace the addresses and any client name that contains a personal name.
+  A starting point, followed by reading it through:
+
+  ```sh
+  sed -E 's/([0-9]{1,3}\.){3}[0-9]{1,3}/192.0.2.x/g' nova.log > nova-redacted.log
+  ```

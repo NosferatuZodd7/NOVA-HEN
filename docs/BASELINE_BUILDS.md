@@ -44,8 +44,8 @@ without the SDK client or Python 3. Clang sanitizer builds were not run here bec
 runner's default compiler.
 
 NOVA-SDK's black-box conformance tool, against the simulated host Bridge
-(NOVA-SDK v1 freeze candidate 2, `4b8f636`, the commit `NOVA_SDK_COMMIT` in
-`CMakeLists.txt` pins):
+(NOVA-SDK v1 freeze candidate 2 plus draft 1.2, `4480563`, the commit
+`NOVA_SDK_COMMIT` in `CMakeLists.txt` pins):
 
 ```sh
 python3 ../nova-sdk/conformance/run_with_bridge.py --conformance /path/to/nova-conformance \
@@ -62,6 +62,33 @@ black-box) and `session.expiry` (it runs only with a session lifetime of at
 most 15 s; the Runtime's is 1 h). Add `--session-ttl-ms 5000` (a host-only test
 flag, not in the console builds) after `--port 0` to run it too. Result then: 78 passed, 0 failed, 3 skipped
 (without `--limits`: 70 passed, 2 skipped).
+
+### Draft 1.2 working tree (files metadata, klog relay; not released)
+
+Built from the draft 1.2 working tree before it was committed (NOVA-SDK draft 1.2,
+now pinned as `4480563`). Not a release baseline.
+
+| Build | Result |
+|---|---|
+| GCC 13.3, `-DNOVA_HEN_WERROR=ON` | 10/10 tests passed (new: `files_klog`, 9 cases) |
+| Clang 18.1, `-DNOVA_HEN_WERROR=ON` | 10/10 passed |
+| GCC, ASan + UBSan | 10/10 passed |
+| GCC, TSan | 10/10 passed (`test_files_klog` also 10 runs in a row) |
+
+Conformance (`--limits --revoke-self`, `nova-bridge-host --port 0`):
+
+| Host Bridge options | Result |
+|---|---|
+| built-in fixture (files and klog unsupported) | 79 passed, 0 failed, 6 skipped |
+| `--fixtures fixtures/host/default.json` | 89 passed, 0 failed, 5 skipped (`klog.read`: scope not granted) |
+| same, `--approve-elevated` (klog port 0: service absent) | 90 passed, 0 failed, 4 skipped |
+| same, `--approve-elevated --klog-port N` with a test service on 127.0.0.1 | 92 passed, 0 failed, 4 skipped |
+
+Console ELFs from this tree (commands below): both link with `-Werror`; the new
+code imports `lstat`, `realpath`, `open`, `opendir`, `readdir`, `closedir`,
+`fstat`, `connect`, `poll`, `recv`, all declared in the SDKs' public headers
+(`dirfd` is a macro in the PS4 headers and a declared function in the PS5
+ones). Build verified only; **needs hardware test**.
 
 ## Console payloads (cross-build only)
 

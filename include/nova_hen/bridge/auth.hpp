@@ -4,8 +4,10 @@
 // PermissionManager: scope grants per client kind and method scope checks.
 #pragma once
 
+#include <atomic>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -41,8 +43,8 @@ struct Device {
 
 class PermissionManager {
 public:
-    // requested empty -> the kind's default. Privileged scopes are granted only
-    // if `console_approved` (explicit approval on the console).
+    // requested empty -> the kind's default. Privileged scopes (draft 1.2: also READ_KERNEL_LOG) are granted
+    // only if `console_approved` (explicit approval on the console); opt-in scopes (READ_FILES) when named.
     static ScopeSet grant(ClientKind kind, ScopeSet requested, bool console_approved);
     static bool allowed(ScopeSet session, const std::string& method);
 };
@@ -103,7 +105,9 @@ private:
         std::uint64_t conn_id = 0;
         std::int64_t expires_mono = 0;
         int attempts = 0;
+        std::shared_ptr<std::atomic<bool>> open;  // read by the on-screen toast; false once dropped
     };
+    void drop_pending_locked();
     Status persist_locked();
 
     std::string path_;

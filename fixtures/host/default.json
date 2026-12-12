@@ -22,6 +22,16 @@
     ]
   },
   "storage": {"supported": true, "roots": [{"id": "nova-data", "path": "${DATA_DIR}", "writable": true}]},
+  "files": {
+    "supported": true,
+    "populate": true,
+    "limitations": ["draft 1.2: not released, needs hardware test"],
+    "roots": [{"id": "sim0", "path": "${FILES_DIR}"},
+              {"id": "usb7", "path": "${FILES_DIR}-usb7", "mount_point": true}],
+    "hidden": ["${FILES_DIR}/private"]
+  },
+  "klog": {"supported": true, "port": 0,
+           "limitations": ["draft 1.2: not released, needs hardware test", "simulated: set the port with --klog-port"]},
   "capture": {"supported": false},
   "telemetry": {
     "supported": true,

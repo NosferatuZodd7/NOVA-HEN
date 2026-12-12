@@ -23,7 +23,9 @@
 #include "nova_hen/common/diagnostics.hpp"
 #include "nova_hen/common/jobs.hpp"
 #include "nova_hen/common/profiles.hpp"
+#include "nova_hen/services/files.hpp"
 #include "nova_hen/services/game_context.hpp"
+#include "nova_hen/services/klog_relay.hpp"
 #include "nova_hen/services/plugin_manager.hpp"
 #include "nova_hen/services/telemetry.hpp"
 
@@ -58,6 +60,8 @@ struct BridgeDeps {
     CompatibilityReport compat;
     std::string data_dir;
     bool lan_enabled = false;  // effective value (config or command line)
+    FilesService* files = nullptr;  // draft 1.2; null: files.read unsupported
+    KlogRelay* klog = nullptr;      // draft 1.2; null: klog.read unsupported
 };
 
 struct Notification {

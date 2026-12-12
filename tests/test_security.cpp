@@ -4,6 +4,13 @@
 #include "nova_hen_test.hpp"
 #include "test_support.hpp"
 
+#include <atomic>
+#include <chrono>
+#include <future>
+#include <thread>
+
+#include "nova_hen/platform/pairing_toast.hpp"
+
 using namespace nova::hen;
 using nht::TestClient;
 using nlohmann::json;
@@ -401,6 +408,73 @@ TEST(no_secret_in_responses_after_pairing) {
         auto r = c.call(m);
         if (TestClient::code_of(r) == "OK") CHECK(r.dump().find(cred->secret) == std::string::npos);
     }
+}
+
+// On-screen pairing toast (CAPABILITY_FEASIBILITY.md §4.8). The console call itself is build-verified only.
+TEST(pairing_toast_only_while_the_pairing_is_pending) {
+    nht::Env env;
+    REQUIRE(env.rt != nullptr);
+    {
+        TestClient c(env.bridge());
+        const std::string nonce = P::generate_nonce();
+        std::string pid = begin(c, nonce);
+        REQUIRE(env.toasts.size() == 1);  // one toast per pairing, never repeated
+        CHECK(env.toasts[0]());
+        c.call("auth.pair.complete", {{"pairing_id", pid}, {"proof", P::pairing_proof(env.last_code, pid, nonce)}});
+        CHECK(!env.toasts[0]());  // used: single use
+
+        begin(c, P::generate_nonce());
+        REQUIRE(env.toasts.size() == 2);
+        CHECK(env.toasts[1]());
+        env.clock.advance(120'001);
+        CHECK(!env.toasts[1]());  // expired
+
+        std::string pid3 = begin(c, P::generate_nonce());
+        REQUIRE(env.toasts.size() == 3);
+        std::string wrong = env.last_code == "000000" ? "111111" : "000000";
+        for (int i = 0; i < 3; ++i) c.call("auth.pair.complete", {{"pairing_id", pid3}, {"proof", P::pairing_proof(wrong, pid3, nonce)}});
+        CHECK(!env.toasts[2]());  // cancelled after too many attempts
+
+        env.clock.advance(60'001);  // the wrong proofs above count towards the per-address limit
+        begin(c, P::generate_nonce());
+        REQUIRE(env.toasts.size() == 4);
+        CHECK(env.toasts[3]());
+    }
+    CHECK(!env.toasts[3]());  // the connection that began it closed
+    TestClient other(env.bridge(), "192.0.2.67");
+    begin(other, P::generate_nonce());
+    TestClient busy(env.bridge(), "192.0.2.68");
+    CHECK_EQ(begin(busy, P::generate_nonce()), "CONFLICT");
+    CHECK_EQ(env.toasts.size(), 5u);  // a refused pairing shows nothing
+}
+
+TEST(pairing_toast_runs_off_the_caller_thread_one_at_a_time) {
+    std::promise<void> release;
+    std::shared_future<void> gate = release.get_future().share();
+    std::atomic<int> sent{0};
+    std::promise<std::thread::id> sender;
+    PairingToast toast([&, gate](const std::string& text) {
+        if (sent++ == 0) {
+            sender.set_value(std::this_thread::get_id());
+            gate.wait();  // a wedged console call
+        }
+        CHECK(text == "t");
+    });
+    CHECK(toast.post("t", [] { return true; }));  // returns while the call is still blocked
+    CHECK(sender.get_future().get() != std::this_thread::get_id());
+    CHECK(!toast.post("t", [] { return true; }));  // bounded: dropped while one is in flight
+    release.set_value();
+    for (int i = 0; i < 500 && !toast.post("t", [] { return true; }); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    for (int i = 0; i < 500 && sent < 2; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    CHECK_EQ(sent.load(), 2);
+
+    std::atomic<bool> checked{false};
+    std::atomic<int> late{0};
+    PairingToast closed([&](const std::string&) { ++late; });
+    CHECK(closed.post("t", [&] { checked = true; return false; }));  // expired or used before the thread ran
+    for (int i = 0; i < 500 && !checked; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    CHECK(checked.load());
+    CHECK_EQ(late.load(), 0);
 }
 
 NHT_MAIN()

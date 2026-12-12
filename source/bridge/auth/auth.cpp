@@ -27,7 +27,8 @@ AuthResult<T> okr(T v) {
 }  // namespace
 
 ScopeSet PermissionManager::grant(ClientKind kind, ScopeSet requested, bool console_approved) {
-    ScopeSet allowed = P::default_scopes(kind);
+    // Draft 1.2: opt-in scopes (READ_FILES) need no approval but are granted only when named.
+    ScopeSet allowed = P::default_scopes(kind).unite(P::opt_in_scopes());
     if (console_approved) allowed = allowed.unite(P::privileged_scopes());
     return requested.intersect(allowed);  // never more than requested (§4.1); the caller resolves "absent" to the default
 }
@@ -65,6 +66,11 @@ Status AuthManager::load() {
     return ok_status();
 }
 
+void AuthManager::drop_pending_locked() {
+    if (pending_) *pending_->open = false;
+    pending_.reset();
+}
+
 Status AuthManager::persist_locked() {
     json arr = json::array();
     for (auto& [id, d] : devices_)
@@ -99,15 +105,22 @@ AuthResult<PairBegin> AuthManager::pair_begin(std::uint64_t conn_id, const std::
         p.requested = requested;
         p.conn_id = conn_id;
         p.expires_mono = now + limits_.pairing_ttl_s * 1000LL;
+        p.open = std::make_shared<std::atomic<bool>>(true);
+        drop_pending_locked();  // an expired one
         pending_ = p;
     }
     Status shown = notifier_.show_pairing_code(p.client_name, p.code);
     if (!shown) {
         std::lock_guard<std::mutex> lk(mu_);
-        pending_.reset();
+        drop_pending_locked();
         return fail<PairBegin>(P::ErrorCode::CapabilityUnavailable, "no local output channel for the pairing code: " + shown.message());
     }
     log_.log(LogLevel::Info, "auth", "pairing started for client '" + p.client_name + "'", p.pairing_id);
+    // Shown only while this pairing is pending: closed once used, cancelled or replaced, or at expiry.
+    // The clock outlives the runtime (static default, or the caller's).
+    notifier_.toast_pairing_code(p.client_name, p.code, [open = p.open, clock = &clock_, until = p.expires_mono] {
+        return open->load() && clock->mono_ms() < until;
+    });
     return okr(PairBegin{p.pairing_id, limits_.pairing_ttl_s * 1000LL});
 }
 
@@ -117,19 +130,19 @@ AuthResult<PairComplete> AuthManager::pair_complete(std::uint64_t conn_id, const
     {
         std::lock_guard<std::mutex> lk(mu_);
         const std::int64_t now = clock_.mono_ms();
-        if (pending_ && pending_->expires_mono <= now) pending_.reset();
+        if (pending_ && pending_->expires_mono <= now) drop_pending_locked();
         if (!pending_ || pending_->pairing_id != pairing_id || pending_->conn_id != conn_id)
             return fail<PairComplete>(P::ErrorCode::NotFound, "no such pending pairing (expired or cancelled)");
         const std::string expected = P::pairing_proof(pending_->code, pairing_id, pending_->client_nonce);
         if (!P::constant_time_equal(expected, proof)) {
             int left = limits_.pairing_max_attempts - ++pending_->attempts;
-            if (left <= 0) pending_.reset();
+            if (left <= 0) drop_pending_locked();
             log_.log(LogLevel::Warn, "auth", "pairing proof rejected", pairing_id);
             return fail<PairComplete>(P::ErrorCode::Unauthenticated, left > 0 ? "wrong pairing proof" : "pairing cancelled after too many attempts",
                                       {{"attempts_left", std::max(left, 0)}});
         }
         p = *pending_;
-        pending_.reset();
+        drop_pending_locked();  // single use
     }
     // Code verified: only now may the console be asked about privileged scopes.
     bool approved = false;
@@ -180,7 +193,7 @@ AuthResult<LoginOk> AuthManager::login(const std::string& device_id, const std::
 
 void AuthManager::connection_closed(std::uint64_t conn_id) {
     std::lock_guard<std::mutex> lk(mu_);
-    if (pending_ && pending_->conn_id == conn_id) pending_.reset();
+    if (pending_ && pending_->conn_id == conn_id) drop_pending_locked();
 }
 
 bool AuthManager::pairing_pending_on(std::uint64_t conn_id) const {

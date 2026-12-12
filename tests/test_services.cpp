@@ -29,6 +29,7 @@ Platform host_platform(const std::string& data_dir, const std::string& fixture =
     host::HostOptions o;
     o.fixture_path = fixture;
     o.data_dir = data_dir;
+    o.files_dir = data_dir + "/sim-files";  // stays inside the temp dir
     return std::move(host::make_host_platform(o).value());
 }
 

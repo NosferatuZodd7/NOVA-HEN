@@ -13,6 +13,7 @@ ErrorInfo to_error(OutcomeCode code, const std::string& message) {
         case OutcomeCode::Unavailable: return ErrorInfo::make(ErrorCode::CapabilityUnavailable, message);
         case OutcomeCode::PermissionDenied: return ErrorInfo::make(ErrorCode::PermissionDenied, message);
         case OutcomeCode::BackendError: return ErrorInfo::make(ErrorCode::BackendError, message);
+        case OutcomeCode::NotFound: return ErrorInfo::make(ErrorCode::NotFound, message);
         case OutcomeCode::Ok: break;
     }
     return ErrorInfo::make(ErrorCode::Internal, "ok outcome mapped to error");

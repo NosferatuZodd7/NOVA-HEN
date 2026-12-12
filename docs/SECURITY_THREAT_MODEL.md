@@ -22,7 +22,7 @@ to widen them.
 |---|---|---|
 | Device secrets | `devices.json` (0600) on the console; client secure storage | anyone with one can log in as that device |
 | Session keys | memory only | integrity of a session's requests |
-| Pairing code | the payload's standard output, only while that is the loader's connection to the PC that sent the payload (L3: in cleartext on the LAN); never the console screen, klog, `nova.log` or a protocol message; 120 s | grants a new device |
+| Pairing code | the payload's standard output, only while that is the loader's connection to the PC that sent the payload (L3: in cleartext on the LAN), then a console toast while that pairing is pending (needs hardware test before release); never klog, `nova.log` or a protocol message; 120 s, single use | grants a new device |
 | Scopes / privileged operations | device registry | plugin management, device revocation |
 | NOVA config, profiles, plugin state | data directory | availability, exposure (LAN opt-in) |
 | Logs and diagnostic reports | data directory, `diagnostics.*` | could leak secrets if not redacted |
@@ -85,7 +85,16 @@ What the NOVA Runtime does, on the PS4 and PS5 builds:
   (cleaned) client name only, and log redaction masks `code` values as a
   second line of defence. Logs are echoed to standard error, which some loaders
   forward to klog: they never hold the code;
-- the code is in no protocol message, diagnostic report or file.
+- the code is in no protocol message, diagnostic report or file;
+- v1.1 (needs hardware test before release): once printed, the code is also
+  shown as an on-screen toast (`sceKernelSendNotificationRequest`, see
+  COMPATIBILITY_MATRIX.md, per-function exceptions). It does not replace
+  standard output and does not change when pairing is refused. It is sent once
+  per pairing, off the Bridge thread, only while that pairing is pending; a
+  blocked or failed call is dropped. Anyone who can see the screen, a broadcast
+  or a Remote Play stream sees the code, and the toast may stay in the
+  console's notification list after the pairing ended (unverified; the code is
+  single use and short-lived, so a stale one completes nothing).
 
 What it cannot control: what the loader on the console does with that
 connection (a loader that also copies payload output to klog or to its own log
@@ -133,6 +142,7 @@ directory a default FTP server does not serve. Guidance: do not run an open FTP
 | web pages reaching the Bridge | an upgrade request with an `Origin` header (browsers always send one) is refused with HTTP 403 | `transport: binary_frame_and_bad_path_are_rejected` |
 | hostile client names | `client_name` (1..64 code points) loses control and bidi characters before it is printed with the code, logged or stored | `bridge: client_name_counts_code_points_and_is_cleaned` |
 | pairing code leaking to klog | printed only to a connected-socket standard output (L3 above); never logged | `services: pairing_code_channel_must_be_a_connected_socket` (console path: build verified only) |
+| pairing code toast outliving its pairing, or a blocking toast stalling the Bridge | one toast per pairing, only while it is pending (not used, cancelled, expired or dropped with its connection); sent on a detached thread, at most one in flight, failures dropped | `security: pairing_toast_only_while_the_pairing_is_pending`, `pairing_toast_runs_off_the_caller_thread_one_at_a_time` (console call: build verified only, needs hardware test before release) |
 | job results seen by the wrong session | a job's `result` (in `jobs.get`, `jobs.list`, `job.*` events) only for sessions with the scope of the method that started it; `jobs.cancel` needs that scope too | `bridge: job_results_need_the_starting_methods_scope` |
 | lost or compromised client | revocation (`ADMIN_OPERATIONS`, or a session revoking its own device; on the consoles only the latter, see L4) sends each of the device's connections an id-null `UNAUTHENTICATED`, closes them (1008 `revoked`, after the revoke answer) and blocks login | `security: revoked_device_session_is_closed`, `bridge: admin_device_management_and_revocation`, `revoking_its_own_device_needs_no_admin` |
 | no secure random source on a console (unverified whether a payload can read `/dev/urandom`) | RNG probed at start and on every failure; while it fails, pairing and login are refused with `CAPABILITY_UNAVAILABLE`, the `rng` health check is `failing`, the hello keeps a placeholder nonce that is never used; no weaker fallback | `security: no_random_source_at_startup_refuses_pairing_and_login`, `random_source_failing_later_disables_pairing_and_login` |
@@ -144,6 +154,8 @@ directory a default FTP server does not serve. Guidance: do not run an open FTP
 | device secrets on disk read by other users | `devices.json` written 0600, atomic writes | `bridge: device_registry_persists_and_is_private` |
 | profile used to widen exposure | profiles may only set `logging.level`, `plugins.autoload`, `telemetry.poll_interval_ms`; strict validation; snapshot/rollback | `profiles: profiles_cannot_touch_security_or_bridge`, `rollback_when_hook_fails` |
 | path traversal | storage only through allow-listed roots; update packages and manifests reject absolute paths and `..` | `services: storage_only_allow_listed_roots`, `update_rejects_path_escape_and_bad_manifest` |
+| reading outside a files root (draft 1.2, `files.*`) | lexical path check (`..`, `.`, absolute, empty segments, backslash, unsafe characters -> `INVALID_REQUEST`); then every component `lstat()`ed, a symbolic link never followed (only shown as `symlink`), the result equal to its `realpath()`, the listed directory opened with `O_NOFOLLOW` and compared (device, inode) with what was checked; NOVA's data directory, `/dev`, `/proc`, `/sys`, `/kern` and the activators' folders hidden (`NOT_FOUND`, left out of listings); roots that are links or (USB) not a mounted file system are unavailable; metadata only, no file bytes | `files_klog: files_path_escapes_and_links`, `files_never_show_nova_data_or_kernel_trees`, `files_root_states` (console roots: build verified only, needs hardware test) |
+| over-broad file or kernel-log access (draft 1.2) | `READ_FILES` is opt-in (in no default, granted only when requested); `READ_KERNEL_LOG` is privileged, so never granted on a console today; the klog relay is a client of the activator's service on 127.0.0.1 only, starts only on the first authorized `klog.read`, keeps a bounded ring (2000 lines, 512 bytes each) and cleans every line (UTF-8 repaired, control and bidi characters removed) | `files_klog: files_check_order_and_scopes`, `klog_ring_overflow_and_cursors`, `klog_service_absent`, `klog_through_the_bridge` |
 | tampered update package | SHA-256 of every staged copy checked against the manifest before an atomic rename; previous version kept | `services: update_verify_failure_leaves_current_untouched`, `update_stage_verify_and_keep_previous` |
 | crash-looping plugin | consecutive-failure count, quarantine after 3, safe mode after an unclean shutdown | `services: plugin_quarantine_after_repeated_failures`, `recovery_detects_unclean_shutdown_and_restores_config` |
 | fake capabilities | manifest built from provider declarations; unsupported -> `CAPABILITY_UNSUPPORTED` | `bridge: capabilities_come_from_provider_declarations`, `services: host_outcomes_are_typed_never_fake` |
@@ -164,6 +176,17 @@ directory a default FTP server does not serve. Guidance: do not run an open FTP
   publishes an event (job worker, other connections' logins and closes), because
   events are numbered and sent in order Bridge-wide. Planned after the v1 freeze.
 - The pairing code is only as private as the loader's connection and the
-  loading PC (L3).
+  loading PC (L3), and, with the toast, the console screen and anything that
+  mirrors it.
+- Draft 1.2 files: a check-then-use race remains between the per-component
+  `lstat()` checks and `lstat()`/`opendir()` of the final entry. A local
+  process that swaps a directory for a link in that window could at most make
+  NOVA list or stat one directory it just checked was inside the root; the
+  `O_NOFOLLOW` open plus device/inode comparison closes the listing case, not
+  the `files.stat` case (metadata of one entry). Remote clients cannot create
+  links: there is no write method.
+- Draft 1.2 klog: kernel-log lines can contain addresses and other system
+  details. This is why the scope is privileged; it must not be made grantable
+  on a console without an approval route (CAPABILITY_FEASIBILITY.md §5.4 (a)).
 - Nothing has been tested on a console; console-specific behaviour (file
   permissions, socket limits, notification delivery) is unverified.

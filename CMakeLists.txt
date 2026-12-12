@@ -9,7 +9,7 @@ set(NOVA_HEN_PLATFORM "host" CACHE STRING "Platform backend: host | ps4 | ps5")
 set_property(CACHE NOVA_HEN_PLATFORM PROPERTY STRINGS host ps4 ps5)
 set(NOVA_SDK_DIR "${CMAKE_SOURCE_DIR}/../nova-sdk" CACHE PATH "nova-sdk checkout (provides nova::protocol)")
 # NOVA-SDK commit this tree is tested against; keep NOVA_SDK_REF in .github/workflows/ci.yml equal.
-set(NOVA_SDK_COMMIT "4b8f636194b45e65e2df03b8d5000030de3e35b9")  # fetched when NOVA_SDK_DIR is absent
+set(NOVA_SDK_COMMIT "4480563698adbbd0129026cef5840ddb7a2cd0a9")  # fetched when NOVA_SDK_DIR is absent
 option(NOVA_HEN_BUILD_TESTS "Build NOVA-HEN tests (host only)" ON)
 option(NOVA_HEN_SDK_CLIENT "Also build nova::client from nova-sdk for the integration test" ON)
 option(NOVA_HEN_WERROR "Treat warnings as errors" OFF)
@@ -70,6 +70,8 @@ add_library(nova_hen_core STATIC
   source/services/telemetry/telemetry.cpp
   source/services/game_context/game_context.cpp
   source/services/storage/storage.cpp
+  source/services/files/files.cpp
+  source/services/klog/klog_relay.cpp
   source/services/updates/updates.cpp
   source/services/recovery/recovery.cpp
   source/bridge/server/rate_limiter.cpp

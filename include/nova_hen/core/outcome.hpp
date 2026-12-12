@@ -8,7 +8,7 @@
 
 namespace nova::hen {
 
-enum class OutcomeCode { Ok, Unsupported, Unavailable, PermissionDenied, BackendError };
+enum class OutcomeCode { Ok, Unsupported, Unavailable, PermissionDenied, BackendError, NotFound };
 
 inline const char* to_string(OutcomeCode c) {
     switch (c) {
@@ -17,6 +17,7 @@ inline const char* to_string(OutcomeCode c) {
         case OutcomeCode::Unavailable: return "unavailable";
         case OutcomeCode::PermissionDenied: return "permission_denied";
         case OutcomeCode::BackendError: return "backend_error";
+        case OutcomeCode::NotFound: return "not_found";
     }
     return "backend_error";
 }
@@ -34,6 +35,7 @@ public:
     static Outcome unavailable(std::string msg) { return fail(OutcomeCode::Unavailable, std::move(msg)); }
     static Outcome denied(std::string msg) { return fail(OutcomeCode::PermissionDenied, std::move(msg)); }
     static Outcome backend_error(std::string msg) { return fail(OutcomeCode::BackendError, std::move(msg)); }
+    static Outcome not_found(std::string msg) { return fail(OutcomeCode::NotFound, std::move(msg)); }
     // Propagate a failure from another outcome type.
     template <class U>
     static Outcome from(const Outcome<U>& other) { return fail(other.code(), other.message()); }

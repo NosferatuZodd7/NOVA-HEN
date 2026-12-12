@@ -6,6 +6,7 @@
 #include <stdlib.h>
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -62,20 +63,27 @@ struct InProcConn : nova::hen::bridge::IConnection {
 
 struct Env {
     TempDir dir;
+    TempDir files;  // the simulated files tree (draft 1.2), outside NOVA's data dir
     nova::hen::ManualClock clock;
     std::string last_code;
     std::string last_pair_client;
+    std::vector<std::function<bool()>> toasts;  // one entry per on-screen toast requested; each is its still_pending
     bool approve = false;
     std::unique_ptr<nova::hen::Runtime> rt;
 
-    explicit Env(std::string fixture = fixture_path()) {
+    explicit Env(std::string fixture = fixture_path(), int klog_port = -1) {
         using namespace nova::hen;
         host::HostOptions ho;
         ho.fixture_path = std::move(fixture);
         ho.data_dir = dir.path;
+        ho.files_dir = files.path + "/sim";
+        ho.klog_port = klog_port;
         ho.on_pairing_code = [this](const std::string& c, const std::string& code) {
             last_pair_client = c;
             last_code = code;
+        };
+        ho.on_pairing_toast = [this](const std::string&, const std::string&, std::function<bool()> still_pending) {
+            toasts.push_back(std::move(still_pending));
         };
         ho.approve_elevated = [this](const std::string&, const std::vector<std::string>&) { return approve; };
         auto p = host::make_host_platform(ho);

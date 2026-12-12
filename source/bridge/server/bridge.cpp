@@ -45,10 +45,20 @@ struct Bridge::Session {
     TokenBucket bucket;
 };
 
+namespace {
+// Draft 1.2: support and availability of these change at run time (drives, the klog service).
+CapabilityRegistry::Live live_capabilities(const BridgeDeps& d) {
+    CapabilityRegistry::Live live;
+    if (d.files) live["files.read"] = [f = d.files] { return f->support(); };
+    if (d.klog) live["klog.read"] = [k = d.klog] { return k->support(); };
+    return live;
+}
+}  // namespace
+
 Bridge::Bridge(BridgeDeps deps)
     : d_(std::move(deps)),
       auth_(d_.data_dir + "/devices.json", *d_.platform.notifier, d_.clock, d_.log, d_.config.get().security),
-      caps_(d_.platform),
+      caps_(d_.platform, live_capabilities(d_)),
       broker_(d_.clock),
       started_mono_(d_.clock.mono_ms()) {
     // Fail closed: without randomness no nonce, pairing code or device secret can be made.

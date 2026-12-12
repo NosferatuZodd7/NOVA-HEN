@@ -49,10 +49,11 @@ the loader offers, not which activator it comes from:
 | Network ELF loader | The PC sends the file over TCP to the port the activator documents. Use that port. For reference, the payload SDKs' deploy tools default to 9021, the port of the ELF loader their samples target; other loaders listen elsewhere. | Yes, if the loader sends the payload's output (stdout and stderr) back over the same connection. |
 | On-console menu loader | The ELF is picked from console storage or USB. | Only in part: start-up can be checked through the log file, but the pairing code (below) cannot be read, so every pairing step is **Blocked**. |
 
-The pairing code is printed **only** on the payload's standard output, which a
-network loader usually sends back to the PC. NOVA never shows it on screen (no
-notification API is declared in the payload SDK headers) and never writes it to
-klog (klog is commonly readable from the LAN).
+The pairing code is printed on the payload's standard output, which a network
+loader usually sends back to the PC, and pairing is refused without it. Since
+v1.1 NOVA then also shows the code as an on-screen toast while the pairing is
+pending (needs hardware test before release: A13). It never writes it to klog
+(klog is commonly readable from the LAN).
 
 ### 1.3 Activator services used by the plan
 
@@ -200,6 +201,7 @@ Expected: exit status 0 and **0 failed**. Expected skips on a console:
 | `limits.in_flight` | Never observable from outside (same on the host). |
 | `capabilities.unavailable_rejected` | No capability is supported but unavailable on the consoles; if one is, the check runs and must pass. |
 | `session.expiry` | Runs only when the session lifetime is at most 15 s; NOVA's is 1 h (A12 checks it by hand). |
+| `klog.read` (draft 1.2) | `READ_KERNEL_LOG` is privileged and the consoles grant no privileged scope. `klog.check_order` must still pass (`PERMISSION_DENIED`). |
 
 `capabilities.unsupported_rejected`, skipped on the host, should run and pass
 on a console: games and plugins are Unsupported there. With `--limits
@@ -211,8 +213,16 @@ difference as a finding. Without `--limits` the `limits.*` checks do not run
 pairings that it never completes (`pairing.*` checks); their code lines in
 terminal A need no input.
 
-Each run pairs a new `nova-conformance` device and, with `--revoke-self`,
-revokes it at the end. Revoked entries and some diagnostic reports stay behind;
+With the draft 1.2 checks the tool pairs a second device (asking for
+`READ_FILES` and `READ_KERNEL_LOG`), so `--code-stdin` asks for a code twice:
+each time read the newest code line in terminal A. The draft checks change the
+counts above; compare with the host reference in
+[BASELINE_BUILDS.md](BASELINE_BUILDS.md) instead, and expect the `files.*`
+checks to run against the USB roots (with no drive inserted every root is
+unavailable and `files.unavailable_root` still runs).
+
+Each run pairs new `nova-conformance` devices and, with `--revoke-self`,
+revokes them at the end. Revoked entries and some diagnostic reports stay behind;
 [section 7](#7-clean-up) removes them.
 
 ## 5. App checks
@@ -220,7 +230,8 @@ revokes it at the end. Revoked entries and some diagnostic reports stay behind;
 ### 5.1 OrbisLink (desktop)
 
 The OrbisLink CLI and app say the console "shows" the code. With NOVA the code
-is in terminal A (section 1.2), not on the TV.
+is in terminal A (section 1.2); since v1.1 also on the TV as a toast (A13,
+not yet verified).
 
 | ID | Step | Expected |
 |---|---|---|
@@ -233,8 +244,11 @@ is in terminal A (section 1.2), not on the TV.
 | A7 | Revoke: read the conformance run's `auth.revoke_self` and `auth.revoke_other_denied` results (section 4, `--revoke-self`); the tool revokes its own device with `auth.devices.revoke`, then tries another device's id. | `auth.revoke_self` passes: the answer `{"revoked": "<device_id>"}` comes first, then that device's connection closes (1008) and its next login is refused (`UNAUTHENTICATED`). `auth.revoke_other_denied` passes: another device needs `ADMIN_OPERATIONS`, never granted on a console. OrbisLink and `nova-watch` have no revoke command; to remove their pairings, stop NOVA and delete `/data/nova/devices.json` (every pairing goes; section 7). OrbisLink's **Forget the pairing** only drops the PC's copy. |
 | A8 | Rest mode and wake: with NOVA running and a client logged in, put the console in rest mode, wait one minute, wake it (controller, or Remote Play wake from OrbisLink). | Not known yet; record what happens. Does 7710 answer after wake (A1)? Does `nova-status` log in? Is terminal A's connection still open? What does a running `nova-watch` print (its state lines show a drop, reconnecting and logging in again)? Any new lines in `nova.log`? If NOVA is gone, send it again: expect the safe-mode line (section 2) and pairings still in place. Remote Play wake never depends on NOVA. |
 | A9 | Beside the activator's services: with its FTP, installer, klog and ELF loader running, use each once (FTP listing, installer status, klog output, loader accepting the ELF in L1) while NOVA runs. | All keep working. NOVA uses only TCP 7710; OrbisLink's defaults for the others are FTP 2121, installer 12800, klog 3232 or 9081, ELF loader 9021 or 9090. NOVA never touches the activator's files. |
-| A11 | Pairing without the loader's connection: close terminal A (Ctrl-C), then pair twice from OrbisLink or `nova-watch --pair`. If the activator also offers a way to start a payload whose output reaches no PC (autoload, a loader without output), repeat with it. | No code appears anywhere; at the latest the second attempt is refused with `CAPABILITY_UNAVAILABLE` ("standard output is not the loader's connection ..."). The first may still be accepted if NOVA has not yet noticed the closed connection; it then expires unused. klog and `nova.log` never show a code ([SECURITY_THREAT_MODEL.md](SECURITY_THREAT_MODEL.md), L3). |
+| A11 | Pairing without the loader's connection: close terminal A (Ctrl-C), then pair twice from OrbisLink or `nova-watch --pair`. If the activator also offers a way to start a payload whose output reaches no PC (autoload, a loader without output), repeat with it. | No code appears anywhere; at the latest the second attempt is refused with `CAPABILITY_UNAVAILABLE` ("standard output is not the loader's connection ..."). The first may still be accepted if NOVA has not yet noticed the closed connection; it then expires unused (its toast may show, A13). klog and `nova.log` never show a code ([SECURITY_THREAT_MODEL.md](SECURITY_THREAT_MODEL.md), L3). |
 | A12 | Session expiry (optional, about 65 minutes): keep a logged-in `nova-watch` running, and a second one started a few minutes later. | After one hour the first one's state lines show a drop, reconnecting and logging in again (the server sent an id-null `SESSION_EXPIRED`, then closed with 1008 `expired`); the second prints `session.ended` for the first one's old `session_id`. |
+| A13 | Pairing toast (v1.1; needs hardware test before release): repeat A2 from the home screen, then during a game; also let one pairing expire (A3). Afterwards open the console's notification list. | A toast `NOVA pairing code: <6 digits> (for '<client>')` with the same code as terminal A, once per pairing, while it is pending. Record whether it shows during a game and whether it stays in the notification list. NOVA keeps answering while the toast shows (no stall). The code is never in `nova.log` or klog. If no toast appears, pairing still works from terminal A. |
+| A14 | Files metadata (draft 1.2, not released; needs hardware test): run section 4 once with no USB drive, then once with a FAT32 or exFAT drive in the first USB port holding a folder, a few files and a file name with non-ASCII characters. Between the two, remove and insert the drive with a `nova-watch` running. | Without a drive: `files.roots` lists `usb0`..`usb7`, all `available: false`; `files.list` on one is `CAPABILITY_UNAVAILABLE`. With a drive: one root turns `available: true` within about 5 s and `nova-watch` prints `files.roots_changed`; `files.*` checks pass; names, sizes and times match the PC's view of the drive. NOVA stays responsive while listing. Nothing outside the drive is reachable. Record which `usbN` the port maps to. |
+| A15 | Kernel-log relay (draft 1.2; needs hardware test): with the activator's klog service on and off, check the manifest from A4. | `klog.read` is supported, `READ_KERNEL_LOG` is not granted (privileged), `klog.read` answers `PERMISSION_DENIED`, and NOVA opens no connection to port 3232 (the activator's klog viewer keeps all its lines). Anything else is a finding. |
 | A10 | Port conflict: send the ELF a second time while NOVA runs. | The second copy prints `NOVA: bridge failed: cannot listen on <address>:7710: <reason>` and exits; the first keeps answering (A4). The second copy leaves the first copy's `.running` marker alone (host test `copy_that_cannot_bind_leaves_the_running_marker`); its own lines include the safe-mode line, because it found that marker. If another program holds 7710, set `"bridge": {"port": <1024-65535>}` in `config.json` and pass `--nova-port` to OrbisLink and the new port to `nova-conformance`. |
 
 ### 5.2 OrbisLinkTV
@@ -304,6 +318,8 @@ Date:               <YYYY-MM-DD>
 | A10 port conflict | | |
 | A11 pairing refused without the loader's connection | | |
 | A12 session expiry (optional) | | |
+| A14 files metadata (draft 1.2) | | which usbN the port maps to |
+| A15 klog relay not reachable (draft 1.2) | | |
 | Clean-up done | | |
 
 ## 9. Privacy when reporting

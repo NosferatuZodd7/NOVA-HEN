@@ -13,8 +13,14 @@ namespace nova::hen::host {
 struct HostOptions {
     std::string fixture_path;  // JSON fixture file; empty = built-in minimal fixture
     std::string data_dir;      // substituted for "${DATA_DIR}" in storage roots
+    // Draft 1.2: substituted for "${FILES_DIR}" in files roots; empty = data_dir + "-sim-files".
+    std::string files_dir;
+    int klog_port = -1;  // draft 1.2: overrides the fixture's klog port (tests, --klog-port); -1 = fixture
     // Where pairing codes go (stdout in nova-bridge-host, captured in tests).
     std::function<void(const std::string& client_name, const std::string& code)> on_pairing_code;
+    // Test double for the console's on-screen toast. Default: none (no toast on the host).
+    std::function<void(const std::string& client_name, const std::string& code, std::function<bool()> still_pending)>
+        on_pairing_toast;
     // Simulated console approval for MANAGE_PLUGINS / ADMIN_OPERATIONS. Default: deny.
     std::function<bool(const std::string& client_name, const std::vector<std::string>& scopes)> approve_elevated;
 };

@@ -42,7 +42,7 @@ of every v1 Bridge). Status words:
 |---|---|---|---|---|---|
 | Find the Bridge (port 7710, `/nova/v1`) | `events.hello` | implemented (host-sim) | build-only | build-only | `transport.*`, `hello.*` |
 | Console identity before pairing (`platform`, `bridge_version`, `protocol_version`) | `system.info` | implemented (host-sim) | build-only | build-only | `system.info_prelogin_reduced` |
-| Pairing with the 6-digit code | — (`auth.pair.begin`, `auth.pair.complete`) | implemented (host-sim) | build-only; code on the payload's stdout, only while that is the loader's connection, else pairing is refused (`CAPABILITY_UNAVAILABLE`) | build-only; same as PS4 | `pairing.*`, `limits.unknown_pairing_not_counted` |
+| Pairing with the 6-digit code | — (`auth.pair.begin`, `auth.pair.complete`) | implemented (host-sim) | build-only; code on the payload's stdout, only while that is the loader's connection, else pairing is refused (`CAPABILITY_UNAVAILABLE`); then also an on-screen toast (needs hardware test before release) | build-only; same as PS4 | `pairing.*`, `limits.unknown_pairing_not_counted` |
 | Login, per-message MAC | — (`auth.login`) | implemented (host-sim) | build-only | build-only | `login.*`, `mac.*`, `seq.*` |
 | Capability manifest | `system.capabilities` | implemented (host-sim) | build-only | build-only | `capabilities.*` |
 | Console identity after login (`firmware`, `provider`, `compatibility`) | `system.info` | implemented (host-sim) | build-only; `firmware` absent (Unsupported), target `unlisted` | build-only; same | `system.info_full` |
@@ -97,13 +97,51 @@ FreeBSD libc / POSIX.
 | 3a | "screen is Remote-Play-streamable" signal | none: no v1 event | not planned for v1 | not planned for v1: no declared API to learn it | not planned for v1: same |
 | 4 | power.write (rest mode, wake, reboot) | none: no v1 method | not planned for v1 | not planned for v1; Remote Play keeps doing wake and rest mode | not planned for v1; same |
 | 5 | log.read | NOVA's own log: `diagnostics` (`READ_DIAGNOSTICS`, `diagnostics.getLogs`) | implemented (host-sim) | build-only | build-only |
-| 5a | log.read: klog | none: no v1 method | not planned for v1 | not planned for v1: the SDK's `klog.h` only writes; apps keep reading the environment's klog service | not planned for v1: same |
+| 5a | log.read: klog | draft 1.2 `klog.read` (`READ_KERNEL_LOG`, privileged), not released | implemented (host-sim): relays a test service given with `--klog-port`; the scope only with `--approve-elevated` | build-only, **needs hardware test**: a TCP client of the activator's klog service on `127.0.0.1:3232`, never the kernel log device; unavailable while that service is off. Never reached today: `READ_KERNEL_LOG` is privileged and the payload approves no privileged scope | same as PS4 |
 | 6 | saves.read / saves.write | none: no v1 method | not planned for v1 | not planned for v1: no declared save-data API; never key extraction or re-signing | not planned for v1: same |
-| 7 | files.read / files.write (allowlist) | none: no v1 method (the storage provider is internal, NOVA data directory only) | not planned for v1 | not planned for v1 (POSIX file access exists, but there is no method to expose it) | not planned for v1: same |
-| 8 | on-screen notifications | none: no v1 method (`notifications.*` are Bridge-to-client notices, not on-screen) | not planned for v1 (the simulated notifier only prints the pairing code) | not planned for v1: no declared notification API; the pairing code goes to stdout | not planned for v1: same |
+| 7 | files.read / files.write (allowlist) | draft 1.2 `files.read` (`READ_FILES`, opt-in, in no default): `files.roots`, `files.list`, `files.stat`, metadata only; no file bytes and no write (design only: [CAPABILITY_FEASIBILITY.md](CAPABILITY_FEASIBILITY.md) §5.5) | implemented (host-sim): fixture roots over a sample tree | build-only, **needs hardware test**: roots `usb0`..`usb7` (`/mnt/usbN`), available only while a drive is mounted; NOVA's data, `/dev`, `/proc`, `/sys`, `/kern` and the activators' folders hidden | same as PS4 |
+| 8 | on-screen notifications | none: no v1 method (`notifications.*` are Bridge-to-client notices, not on-screen) | not planned for v1 (the simulated notifier only prints the pairing code) | not planned for v1 as a method. The pairing code alone is also shown as a toast (per-function exception below; needs hardware test before release) | same as PS4 |
 
 Anything that becomes planned needs, first, a protocol method and scope in
 NOVA-SDK and, for the consoles, a function declared in a public SDK header.
+
+### Per-function exceptions to the header rule
+
+The rule above stays. A function outside the public headers is used only as a
+named exception, with written evidence, the maintainer's approval and a
+hardware test before release. There is one:
+
+**`sceKernelSendNotificationRequest` (on-screen toast of the pairing code, PS4 and PS5).**
+Status: approved by the maintainer as a per-function exception. It is **not a
+private kernel interface**: it is exported by the SDKs' system-library link
+stubs, declared and called by the SDKs' own samples, and used by community
+reference implementations. NOVA declares the prototype and request structure
+the way the samples do, in the platform layer only
+(`source/platform/ps4/ps4_platform.cpp`, `source/platform/ps5/ps5_platform.cpp`).
+**Needs a hardware test before release**: it has only been compiled and linked.
+Evidence (details in [CAPABILITY_FEASIBILITY.md](CAPABILITY_FEASIBILITY.md) §4.8;
+`<stub>.so:<n> (idx)` is the index in `readelf --dyn-syms -W`):
+
+- Stub export, ps4-payload-sdk v0.9: target/lib/libkernel.so:811 (idx) and
+  libkernel_sys.so:74 (idx). The payload links it from libkernel_web.so:811 (idx).
+- Stub export, ps5-payload-sdk v0.50: target/lib/libkernel.so:492 (idx) and
+  libkernel_sys.so:491 (idx). The payload links it from libkernel_web.so:617 (idx).
+- SDK sample, ps4-payload-sdk v0.9: samples/hello_world/main.c:21 (request
+  structure: 45 reserved bytes, then a 3075-byte message), :27 (prototype),
+  :37 (call).
+- SDK sample, ps5-payload-sdk v0.50: samples/hello_world/main.c:21, :27, :37
+  (the same); samples/notify_debug/main.c:27 (prototype). The rich
+  `sceNotificationSend` (samples/notify/main.c:25, :84) is not used.
+- Community reference, PS4: nexHEN @0b15de9: src/source/common/source/system.cpp:485
+  (call, inside `notify` at :461).
+- Community reference, PS5: ProsperoMgr @231363b: src/source/backend/src/notify.cpp:164
+  (plain toast fallback) and :196 (bounded queue, because the call can block);
+  nexHEN @0b15de9: src/source/common/source/system.cpp:553 (plain fallback).
+
+Use is limited to the pairing code: one toast per pairing a client began, sent
+off the Bridge thread only while that pairing is pending (not used, cancelled or
+expired), at most one call in flight, no retry, and a failure leaves only the
+standard-output path. It reads and writes no device secret or credential store.
 
 ## Protocol capabilities
 
@@ -118,6 +156,9 @@ NOVA-SDK and, for the consoles, a function declared in a public SDK header.
 | `plugins.read`, `plugins.manage` | Tested | Unsupported (plugin loading not implemented) | Unsupported (plugin loading not implemented) |
 | `telemetry.metrics` | Tested; fixture metrics marked `estimated` | NOVA's own metrics only; provider metrics unsupported | NOVA's own metrics only; provider metrics unsupported |
 | `auth.devices.*` (needs `ADMIN_OPERATIONS`, except revoking the session's own device) | Tested with a simulated approver | Own device: build verified; others: never granted (no console approval prompt) | Same as PS4 |
+| `files.read` (draft 1.2: `files.roots`, `files.list`, `files.stat`; `READ_FILES`) | Tested (fixture roots, sample tree, symbolic links) | Build verified only, **needs hardware test**: USB roots `/mnt/usb0..7` | Same as PS4, **needs hardware test** |
+| `klog.read` (draft 1.2; `READ_KERNEL_LOG`, privileged) | Tested against a test service on 127.0.0.1 | Build verified only, **needs hardware test**; never granted today (no console approval prompt) | Same as PS4, **needs hardware test** |
+| `events.files.roots_changed` (draft 1.2) | Tested | Build verified only, **needs hardware test** | Same as PS4 |
 
 ## Platform interfaces
 
@@ -134,7 +175,9 @@ NOVA-SDK and, for the consoles, a function declared in a public SDK header.
 | `IRecoveryProvider` | fixture | `Unsupported`; NOVA's own run marker is used | same |
 | `IHenProvider` | fixture | NOVA itself (`nova`, not simulated) | same |
 | `IEventSource` | fixture | no platform events | no platform events |
-| `INotifier` | callback; approver optional | pairing code on the payload's stdout; privileged scopes refused | same |
+| `IFilesProvider` (draft 1.2) | fixture roots, `${FILES_DIR}` sample tree | roots `/mnt/usb0..7` (mount point); hides the activators' folders; POSIX only (`lstat`, `realpath`, `open` with `O_NOFOLLOW`, `opendir`/`readdir`/`dirfd`), needs hardware test | same, implemented separately |
+| `IKlogProvider` (draft 1.2) | fixture port or `--klog-port` | port 3232 on 127.0.0.1 (`socket`, `connect`, `poll`, `recv`), needs hardware test | same, implemented separately |
+| `INotifier` | callback; approver optional; toast test double | pairing code on the payload's stdout, then a toast (exception above; needs hardware test before release); privileged scopes refused | same |
 
 "Unsupported" on a console means no function for it is declared in the
 payload SDK's public headers, or the NOVA Runtime has not implemented it yet. It is
@@ -147,7 +190,10 @@ never replaced by made-up data.
 - Port 7710, bound to `127.0.0.1` unless `bridge.lan_enabled` is `true` in
   `/data/nova/config.json`.
 - The pairing code is written to standard output; payload loaders usually send
-  it back to the connection that sent the payload. Not written to klog.
+  it back to the connection that sent the payload. Not written to klog. After
+  that it is also shown as an on-screen toast while the pairing is pending
+  (needs hardware test before release: whether it shows during games and
+  whether it stays in the console's notification list are unknown).
 - Randomness comes from `/dev/urandom` (NOVA-SDK). The Bridge probes it at
   start. If it cannot read it (then or later), the Bridge still runs but answers
   `auth.pair.begin`, `auth.pair.complete` and `auth.login` with

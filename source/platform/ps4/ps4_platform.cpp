@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // PS4 platform backend. Allowed here: declarations from ps4-payload-sdk public
-// headers only. No exploit, kernel access (the SDK's ps4/kernel.h is not used),
+// headers only, plus the approved per-function exception below
+// (sceKernelSendNotificationRequest). No exploit, kernel access (the SDK's ps4/kernel.h is not used),
 // privilege change, DRM/licence bypass or keys. PS4 and PS5 backends are kept
 // separate; each claim below stands on its own.
 #include "ps4_platform.hpp"
@@ -13,10 +14,24 @@
 #include <unistd.h>
 
 #include <cstdio>
+#include <cstring>
 #include <vector>
 
 #include "nova_hen/bridge/bridge.hpp"
 #include "nova_hen/common/fs.hpp"
+#include "nova_hen/platform/pairing_toast.hpp"
+
+// On-screen toast. Not declared in any ps4-payload-sdk header: declared here exactly as the SDK's
+// samples/hello_world/main.c:21-27 does, and approved as a per-function exception
+// (docs/COMPATIBILITY_MATRIX.md, "Per-function exceptions"). Exported by the libkernel link stub;
+// not a private kernel interface. Needs a hardware test before release.
+extern "C" {
+typedef struct notify_request {
+    char useless1[45];
+    char message[3075];
+} notify_request_t;
+int sceKernelSendNotificationRequest(int, notify_request_t*, size_t, int);
+}
 
 namespace nova::hen::ps4 {
 
@@ -147,11 +162,43 @@ public:
     void set_sink(Sink) override {}
 };
 
-// The pairing code goes only to the payload's standard output, and only while that is a connected socket:
+// Draft 1.2 (nova-sdk PROTOCOL.md §10.1), not released, needs a hardware test. Read-only metadata of USB
+// drives only: the maintainer chose /mnt/usb0..7, each available only while a drive is mounted there
+// (services/files.cpp probes it at start and every 5 s). NOVA's data directory and the kernel trees are
+// always hidden; the activators' folders below are hidden too. Uses only POSIX calls the SDK headers
+// declare (lstat, realpath, open with O_NOFOLLOW, opendir/readdir, dirfd); the link checks they resolve.
+class Files final : public IFilesProvider {
+public:
+    ProviderSupport support() const override {
+        return supported({"draft 1.2: not released, needs hardware test", "USB drives only (/mnt/usb0..7)", "metadata only, no file bytes"});
+    }
+    std::vector<FileRoot> roots() const override {
+        std::vector<FileRoot> r;
+        for (int i = 0; i < 8; ++i) r.push_back({"usb" + std::to_string(i), "/mnt/usb" + std::to_string(i), true});
+        return r;
+    }
+    std::vector<std::string> hidden() const override { return {"/data/GoldHEN", "/user/data/GoldHEN", "/data/etaHEN", "/user/data/etaHEN"}; }
+};
+
+// Draft 1.2 (PROTOCOL.md §10.2), not released, needs a hardware test. The activator's own klog service on
+// 127.0.0.1:3232, relayed as a TCP client (services/klog_relay.cpp); NOVA never opens the kernel log device.
+// READ_KERNEL_LOG is privileged and this backend approves no privileged scope, so on PS4 the relay never
+// starts today; the manifest still says what would be used.
+class Klog final : public IKlogProvider {
+public:
+    ProviderSupport support() const override {
+        return supported({"draft 1.2: not released, needs hardware test", "relays the activator's klog service on 127.0.0.1:3232; unavailable when it is off",
+                          "READ_KERNEL_LOG is privileged: never granted on a console today"});
+    }
+    std::uint16_t service_port() const override { return 3232; }
+};
+
+// The pairing code goes to the payload's standard output, and only while that is a connected socket:
 // the loader's connection to the PC that sent the payload (PROTOCOL.md 4.2; L3: that connection crosses the
 // LAN in cleartext). When the loader gave stdout to klog, a console device, a pipe or a file, or the PC has
-// closed it, nothing is printed and pairing is refused: klog is commonly readable from the LAN. No on-screen
-// notification API is declared in the SDK's public headers.
+// closed it, nothing is printed and pairing is refused: klog is commonly readable from the LAN.
+// Once printed, the code is also shown as an on-screen toast (CAPABILITY_FEASIBILITY.md §4.8), off the
+// Bridge thread and only while the pairing is pending; a toast that fails is dropped without a word.
 class Notifier final : public INotifier {
 public:
     Status show_pairing_code(const std::string& client, const std::string& code) override {
@@ -164,6 +211,16 @@ public:
     Outcome<bool> confirm_elevated_scopes(const std::string&, const std::vector<std::string>&) override {
         return Outcome<bool>::ok(false);  // no console approval UI: privileged scopes are never granted
     }
+    void toast_pairing_code(const std::string& client, const std::string& code, std::function<bool()> still_pending) override {
+        toast_.post("NOVA pairing code: " + code + " (for '" + client + "')", std::move(still_pending));
+    }
+
+private:
+    PairingToast toast_{[](const std::string& text) {
+        notify_request_t req{};
+        std::strncpy(req.message, text.c_str(), sizeof req.message - 1);
+        (void)sceKernelSendNotificationRequest(0, &req, sizeof req, 0);  // no delivery acknowledgement exists
+    }};
 };
 
 }  // namespace
@@ -182,6 +239,8 @@ Platform make_platform(const std::string& data_dir) {
     p.hen = std::make_unique<Hen>();
     p.events = std::make_unique<Events>();
     p.notifier = std::make_unique<Notifier>();
+    p.files = std::make_unique<Files>();
+    p.klog = std::make_unique<Klog>();
     return p;
 }
 

@@ -211,6 +211,43 @@ void register_handlers(Bridge& b) {
         return b.update_subscriptions(ctx.conn_id, patterns(ctx, p, false), false);
     });
 
+    // ---- files, klog: draft 1.2 (nova-sdk PROTOCOL.md §10), not released, needs hardware test.
+    // Every param is checked before the root or the relay is used (§3.1 step 10).
+    auto files_path = [](const Params& p) {
+        auto it = p.raw().find("path");
+        if (it == p.raw().end() || it->is_null()) return std::string();
+        if (!it->is_string() || !P::is_valid_files_path(it->get<std::string>()))
+            Params::invalid("params.path must be a relative path inside the root (PROTOCOL.md 10.1)");
+        return it->get<std::string>();
+    };
+    auto files = [&d]() -> FilesService& {
+        if (!d.files) throw RpcError(ErrorCode::CapabilityUnsupported, "files are not supported");
+        return *d.files;
+    };
+    rpc.add("files.roots", [files](RpcContext&, const Params&) { return files().roots(); });
+    rpc.add("files.list", [files, files_path](RpcContext&, const Params& p) {
+        const std::string root = p.str("root", 64), path = files_path(p);
+        const auto cursor = p.opt_str("cursor", 9);
+        if (cursor && cursor->find_first_not_of("0123456789") != std::string::npos) Params::invalid("params.cursor is not a cursor of files.list");
+        const std::size_t limit = p.limit();
+        return unwrap(files().list(root, path, cursor ? std::stoul(*cursor) : 0, limit));
+    });
+    rpc.add("files.stat", [files, files_path](RpcContext&, const Params& p) {
+        const std::string root = p.str("root", 64), path = files_path(p);
+        return unwrap(files().stat(root, path));
+    });
+    rpc.add("klog.read", [&d](RpcContext&, const Params& p) {
+        if (!d.klog) throw RpcError(ErrorCode::CapabilityUnsupported, "klog is not supported");
+        std::optional<std::uint64_t> from;
+        if (auto c = p.opt_str("cursor", 64)) {
+            from = d.klog->parse_cursor(*c);
+            if (!from) Params::invalid("params.cursor is malformed, from an earlier run or ahead of the newest line; read again without one");
+        }
+        const std::size_t limit = p.limit();
+        if (!d.klog->ensure_connected(1000)) throw RpcError(ErrorCode::CapabilityUnavailable, "the activator's klog service is off");
+        return unwrap(d.klog->read(from, limit));
+    });
+
     // ---- jobs
     rpc.add("jobs.get", [&d](RpcContext& ctx, const Params& p) {
         auto j = d.jobs.get(p.str("job_id", 64));

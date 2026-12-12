@@ -67,6 +67,14 @@ struct StorageRoot {
     bool writable = false;
 };
 
+// Draft 1.2 (nova-sdk PROTOCOL.md §10.1): a read-only files root the maintainer chose for a platform.
+// NOVA probes it, keeps every request inside it and never follows a symbolic link (services/files.hpp).
+struct FileRoot {
+    std::string id;            // e.g. "usb0"
+    std::string path;          // absolute
+    bool mount_point = false;  // available only while a file system is mounted there (USB drives)
+};
+
 struct HenInfo {  // the already-authorized homebrew environment NOVA runs on
     std::string id;
     std::string name;
@@ -165,11 +173,34 @@ public:
     virtual void set_sink(Sink sink) = 0;
 };
 
+// Draft 1.2: which roots exist on this platform, and what is never shown through any of them. NOVA itself
+// always hides its data directory and the kernel trees (/dev, /proc, /sys, /kern).
+class IFilesProvider {
+public:
+    virtual ~IFilesProvider() = default;
+    virtual ProviderSupport support() const = 0;
+    virtual std::vector<FileRoot> roots() const = 0;
+    virtual std::vector<std::string> hidden() const = 0;  // absolute paths, e.g. the activators' folders
+};
+
+// Draft 1.2 (PROTOCOL.md §10.2): the activator's own klog service on 127.0.0.1, which NOVA relays as a TCP
+// client. NOVA never opens the kernel log device itself.
+class IKlogProvider {
+public:
+    virtual ~IKlogProvider() = default;
+    virtual ProviderSupport support() const = 0;
+    virtual std::uint16_t service_port() const = 0;  // 0: no service to relay
+};
+
 // Console UI used by pairing. Elevated scopes need an explicit console approval.
 class INotifier {
 public:
     virtual ~INotifier() = default;
     virtual Status show_pairing_code(const std::string& client_name, const std::string& code) = 0;
+    // Optional on-screen toast of a code show_pairing_code already delivered. Must return at once (no
+    // blocking on the caller's thread), never log the code, and show it only while `still_pending()`.
+    virtual void toast_pairing_code(const std::string& /*client_name*/, const std::string& /*code*/,
+                                    std::function<bool()> /*still_pending*/) {}
     virtual Outcome<bool> confirm_elevated_scopes(const std::string& client_name,
                                                   const std::vector<std::string>& scopes) = 0;
 };
@@ -187,6 +218,8 @@ struct Platform {
     std::unique_ptr<IHenProvider> hen;
     std::unique_ptr<IEventSource> events;
     std::unique_ptr<INotifier> notifier;
+    std::unique_ptr<IFilesProvider> files;  // null: files.read unsupported
+    std::unique_ptr<IKlogProvider> klog;    // null: klog.read unsupported
 };
 
 }  // namespace nova::hen

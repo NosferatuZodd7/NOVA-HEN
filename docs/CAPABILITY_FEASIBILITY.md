@@ -989,18 +989,20 @@ The ConsoleProvider contract asks for more than the documented part: it lists `l
 
 **Finding.**
 - **Documented by the SDK.** v0.9 stub-exports `sceKernelSendNotificationRequest` from libkernel.so and libkernel_sys.so. The SDK's own hello_world sample declares the prototype and a request structure (45 reserved bytes, then a 3075-byte message) and calls it to show a toast. A plain-text on-screen toast therefore uses only public SDK API documented by an SDK sample.
-- **Not done yet.** NOVA's Notifier writes the pairing code to stdout, and the matrix says "no declared notification API". That is true for headers, but not for stubs and samples.
+- **Done in v1.1, build verified only (needs hardware test before release).** Approved as a per-function exception (docs/COMPATIBILITY_MATRIX.md, "Per-function exceptions to the header rule"). After the Notifier has written the pairing code to stdout (still required, unchanged), it shows the same code as a plain toast, declared as in the hello_world sample. The call runs on a detached thread, never on the Bridge thread, at most one in flight, once per pairing, and only while that pairing is pending; a busy or failed call is dropped and stdout remains the only path. The code is never logged. The rich PS5 path is not used.
+- **Not done yet.** Any run on a console: whether the toast appears, whether notification settings or a running game suppress it, and whether it stays in the notification list after the pairing ends. Client-visible notifications (no v1 method) remain out of scope.
 - **Icons.** Icon fields are known only from providers, and they are optional.
 
 **Evidence.**
 - ps4-payload-sdk v0.9: target/lib/libkernel.so:811 (idx), `sceKernelSendNotificationRequest`. Also libkernel_sys.so:74 (idx).
+- ps4-payload-sdk v0.9: target/lib/libkernel_web.so:811 (idx), `sceKernelSendNotificationRequest`. The stub NOVA's payload links it from (its only kernel import is libkernel_web.sprx).
 - ps4-payload-sdk v0.9: samples/hello_world/main.c:27, `int sceKernelSendNotificationRequest(int, notify_request_t*, size_t, int);`
 - ps4-payload-sdk v0.9: samples/hello_world/main.c:21, `notify_request`. 45 reserved bytes, then a 3075-byte message.
 - ps4-payload-sdk v0.9: samples/hello_world/main.c:37, `sceKernelSendNotificationRequest(0, &req, sizeof req, 0)`
 - ps4-payload-sdk v0.9: target/lib/libSceUserService.so:65 (idx), `sceUserServiceGetNotificationSettings`
 - nexHEN @0b15de9: src/source/common/source/system.cpp:461, `notify`. Calls `sceKernelSendNotificationRequest` on PS4 (:485). nexHEN declares its own prototype with an icon-capable structure (src/source/common/headers/sdk_defs.h:303, `sceKernelSendNotificationRequest`; structure at :74-79).
 - etaHEN @dafa13b: src/Source Code/util/include/common_utils.h:204, `OrbisNotificationRequest`. The same total size as the SDK sample's structure (PS5 code).
-- NOVA-HEN: source/platform/ps4/ps4_platform.cpp:148-151 (comment: the pairing code goes to stdout; "No on-screen notification API is declared in the SDK's public headers").
+- NOVA-HEN (before v1.1): source/platform/ps4/ps4_platform.cpp:148-151 (comment: the pairing code goes to stdout; "No on-screen notification API is declared in the SDK's public headers").
 - NOVA-HEN: docs/COMPATIBILITY_MATRIX.md:101, "on-screen notifications | none: no v1 method (`notifications.*` are Bridge-to-client notices, not on-screen)"
 - NOVA-HEN: docs/COMPATIBILITY_MATRIX.md:84, "declare no `sce*` function in their public headers". NOVA's basis covers headers only.
 - NOVA-HEN: docs/SECURITY_THREAT_MODEL.md:97-98, "The console UI for pairing codes and approvals is only as trustworthy as the hosting environment's notification path."
@@ -1041,10 +1043,12 @@ The verifier tested B and C against A. The provider-only icon fields are optiona
 - **Plain.** `sceKernelSendNotificationRequest`, stub-exported and used by the SDK's hello_world and notify_debug samples.
 - **Rich.** `sceNotificationSend`, exported by the PS5-only libSceNotification.so stub and used by the SDK's notify sample, which sends an `InteractiveToastTemplateB` JSON as the system user.
 - **Documentation.** Both prototypes are declared in samples, not in headers.
-- **Not done yet.** NOVA has not used either.
+- **Done in v1.1, build verified only (needs hardware test before release).** NOVA uses only the plain `sceKernelSendNotificationRequest`, for the pairing code, exactly as on PS4 (above); the rich `sceNotificationSend` is not used.
+- **Not done yet.** Any run on a console (the same open questions as PS4).
 
 **Evidence.**
 - ps5-payload-sdk v0.50: target/lib/libkernel.so:492 (idx), `sceKernelSendNotificationRequest`. Also libkernel_sys.so:491 (idx).
+- ps5-payload-sdk v0.50: target/lib/libkernel_web.so:617 (idx), `sceKernelSendNotificationRequest`. The stub NOVA's payload links it from.
 - ps5-payload-sdk v0.50: target/lib/libSceNotification.so:1 (idx), `sceNotificationSend`. Also :2 (idx) `sceNotificationSendById`, which has no sample and no provider use.
 - ps5-payload-sdk v0.50: samples/notify/main.c:25, `int sceNotificationSend(int userId, bool isLogged, const char* payload);`
 - ps5-payload-sdk v0.50: samples/notify/main.c:84, `sceNotificationSend(SCE_NOTIFICATION_LOCAL_USER_ID_SYSTEM, true, toast_tmpl)`. The system user is defined at :22.
@@ -1056,7 +1060,7 @@ The verifier tested B and C against A. The provider-only icon fields are optiona
 - ProsperoMgr @231363b: src/source/backend/src/notify.cpp:139, `sceNotificationSend`. Falls back to `SendPlainToast` (:164) when the rich call fails, and uses a bounded queue (:167-196). It writes its icon to disk first (:62, `EnsureIconOnDisk`).
 - etaHEN @dafa13b: src/Source Code/daemon/source/main.cpp:424, `sceNotificationSend`. It also uses a plain toast with a system icon URI (src/Source Code/util/source/common_utils.c:193, paraphrase), which is not SDK-documented.
 - nexHEN @0b15de9: src/source/common/source/system.cpp:545, `sceNotificationSend`. Plain fallback at :553.
-- NOVA-HEN: source/platform/ps5/ps5_platform.cpp:138-141 (comment: the pairing code goes to stdout).
+- NOVA-HEN (before v1.1): source/platform/ps5/ps5_platform.cpp:138-141 (comment: the pairing code goes to stdout).
 - NOVA-HEN: docs/COMPATIBILITY_MATRIX.md:101, "not planned for v1: no declared notification API; the pairing code goes to stdout"
 
 **Absence search.**
@@ -1404,6 +1408,152 @@ The only A item, notify, is also what makes such an approval possible. So it com
 | `MANAGE_SAVES` | no | yes (pairing) + per-operation | `saves.restore` |
 
 Existing scopes reused: `READ_SYSTEM` (`power.getState`, `jobs.get`, `jobs.list`, events) and `MANAGE_JOBS` (`jobs.cancel`).
+
+### 5.10 Design proposal: file bytes and opaque save copies (no code)
+
+Status: proposal only. Nothing below is implemented, and none of it is in the
+draft 1.2 contract. Draft 1.2 implements §5.4 (b) and (c) only: file metadata
+and the klog relay (nova-sdk: docs/PROTOCOL.md §10, "draft, not released,
+needs hardware test"). Two details differ from §5.4 (b): `files.roots_changed`
+comes from polling `lstat` (a USB root counts as mounted when its device
+differs from its parent's) instead of `getmntinfo`, and the console roots are
+`/mnt/usb0..7` only, pending open question 8. §5.4 (a) is not implemented, so
+`READ_KERNEL_LOG` is privileged and never granted on a console.
+
+#### 5.10.1 File bytes (`files.read`, open question 6)
+
+**Transfer mechanism.** Three options. The Bridge today carries no binary data
+and refuses messages over 256 KiB (nova-sdk: docs/PROTOCOL.md:23, :38).
+
+| Option | How | For | Against |
+|---|---|---|---|
+| A. Bounded chunks on the Bridge (recommended first) | `files.read {root, path, offset, length}` → `{data: <base64>, eof, file: {size, mtime, ino_tag}}`, `length` ≤ 128 KiB (about 171 KiB as base64, under the 256 KiB limit with the envelope) | Same login, per-request MAC, scope check, rate limit and logs as every other method; no new listener; the path rules and checks of nova-sdk PROTOCOL.md §10.1 apply unchanged | Needs an amendment to PROTOCOL.md §1 (binary data as bounded base64 chunks); slow: at the 20 requests/s limit about 2.5 MiB/s, so it suits documents, logs and saves, not large media; base64 and HMAC cost console CPU |
+| B. Ticketed one-shot HTTP download on the Bridge port | `files.openRead {root, path}` → `{ticket, size}`; then `GET /nova/v1/transfer/<ticket>` streams the bytes (with `Range`) | Full LAN speed; resumable | A second request surface with no per-message MAC; the ticket is a bearer token in cleartext on the LAN (no TLS in v1); needs its own limits (one transfer per device, ticket single-use, bound to the session and the client address, 60 s life) |
+| C. Console-side copies only | `files.copy` between roots as a Job (§5.7) | No bytes on the Bridge at all | Does not let an app show or save a file on the PC |
+
+Recommendation: A, measured on hardware before B is considered. B only if a
+use case needs large files, as an additive capability (`files.download`).
+
+**Consistency.** Every chunk answer carries the file's size, mtime and an
+opaque tag of its device and inode. If any changes between chunks, the read
+fails with `CONFLICT` and the client starts again. The file is opened with
+`O_NOFOLLOW` after the same component-by-component check as nova-sdk PROTOCOL.md §10.1, and the
+open descriptor is compared (device, inode) with the checked entry, as
+`files.list` already does.
+
+**Scope.** Either reuse `READ_FILES` (opt-in, roots chosen by the maintainer:
+USB drives only today) or add `READ_FILE_BYTES`, so a client can see names
+without content. Maintainer decision D2.
+
+**Threats.**
+- Content crosses the LAN in cleartext (no TLS in v1), so anyone on the path
+  can read it. It is the user's own data on a drive the user inserted; the
+  limitation must be written next to the capability.
+- A larger exfiltration surface if a paired device is compromised. Mitigated
+  by the opt-in scope, revocation and the per-address and per-connection rate
+  limits; there is no per-file confirmation.
+- Denial of service: long reads hold a connection's request budget only; a
+  chunk is bounded; reads run on the Bridge thread, so `length` stays small.
+- Hidden areas and links: the same rules as metadata; nothing in NOVA's data
+  directory, the kernel trees or the activators' folders can be read.
+
+#### 5.10.2 Opaque save copies (§4.6 documented part only)
+
+**What it is.** A byte-for-byte copy of one of the user's own save containers
+(the image together with its sealed-key file on PS4-format saves), still
+encrypted, made and put back **on the same console only**. NOVA never mounts,
+decrypts, edits or re-signs a save, never opens the sealed-key file's content,
+and never moves a save to another account or console (§6).
+
+**Transfer mechanism.** No save bytes on the Bridge. Each operation is a Job
+on the console:
+
+- `saves.list {cursor?, limit?}` → page of `{save_id, title_id, name?, size,
+  mtime, format: ps4|ps5}` for the foreground user only. `save_id` is an opaque
+  handle (an HMAC of the container's path under a NOVA-local key), so no user
+  id or path reaches a client.
+- `saves.copy {save_id}` → Job. Copies the container into a NOVA-owned folder
+  on an allow-listed root (proposed: `NOVA/saves/<copy_id>/` on a USB root),
+  with a manifest `{copy_id, title_id, format, sizes, sha256 of each file,
+  nova_instance}`. `nova_instance` is a random value NOVA creates on first run
+  in its data directory: it is not a console identifier and never leaves the
+  console. Refused when the image has no matching key file.
+- `saves.copies {cursor?, limit?}` → page of copies whose `nova_instance` is
+  this NOVA's.
+- `saves.restore {copy_id}` → Job. Refused while the title runs, when the
+  copy's `nova_instance` or user differs, when a hash does not match, or when
+  the target already changed since the copy was made unless the client
+  passes `overwrite: true`. Before writing, the current container is copied
+  aside so a failed restore can be undone.
+
+Same console only, honestly stated: the sealed key already ties a container to
+its console, and `nova_instance` refuses copies made by another NOVA. It is not
+a hardware binding: reinstalling NOVA with a fresh data directory loses it, and
+the copies then cannot be restored through NOVA. The copy folder is hidden from
+`files.*` (like NOVA's data directory), so copies are not served to clients;
+a user can still take the USB drive to a PC.
+
+**Scope.** Its own scopes, as the maintainer asked: `READ_SAVES` (`saves.list`,
+`saves.copies`) and `MANAGE_SAVES` (`saves.copy`, `saves.restore`). Both
+privileged: never in a default, granted only with the console-side approval at
+pairing (§5.4 (a)).
+
+**Confirmation route.** Every `saves.copy` and `saves.restore` needs a
+per-operation confirmation through §5.4 (a): the Job waits in `queued` with
+`phase: "awaiting_confirmation"`, the console shows a toast with the action,
+the title and a fresh code, and the same device sends `jobs.confirm {job_id,
+code}`; three wrong codes or 120 s cancel it. **Until (a) passes its hardware
+test, both scopes are never granted on a console** and the capabilities stay
+unsupported there, exactly as `READ_KERNEL_LOG` is today; the host simulator
+can exercise the flow with its simulated approver.
+
+**Prerequisites that this proposal does not settle.**
+- The header rule: the foreground user (`sceUserServiceGetForegroundUser`) and
+  the running title (`sceKernelGetAppInfo`, sample-declared;
+  `sceSystemServiceGetAppIdOfRunningBigApp` on PS5) are not declared in the
+  SDK headers. Each would be a per-function exception candidate with the
+  evidence of §4.6. Without them NOVA cannot restrict listing to the
+  foreground user nor refuse a restore while the title runs, so the
+  capability must stay unsupported.
+- The storage rule (NOVA-HEN: docs/ARCHITECTURE.md:105, open question 7):
+  `saves.copy` writes to a root and `saves.restore` writes into /user/home.
+- Whether /user/home is visible and writable under the rights the activator
+  gives the payload (§4.6 limitation 5); NOVA will not widen its rights.
+
+**Threats.**
+- A paired device restores an old copy over newer progress: per-operation
+  on-screen confirmation, the overwrite flag and the copy-aside step.
+- A copy from another console or user: refused (`nova_instance`, user check,
+  hashes); it would not decrypt anyway.
+- Save database inconsistency after a raw restore (§4.6 limitation 6): unknown
+  until tested; the capability limitation must say so.
+- The confirmation code is visible to anyone who sees the screen or a Remote
+  Play stream (§5.4 (a) risks).
+- A hostile container name or title id: names are display-cleaned (§4.2) and
+  never used to build paths; paths come from the scan, not from the client.
+- Key material: the sealed-key file is copied as opaque bytes and never
+  parsed. Whether copying it at all is acceptable under the red line (§6) is a
+  maintainer decision (D6).
+
+#### 5.10.3 Maintainer decisions
+
+- **D1.** Transfer of file bytes: A (bounded base64 chunks, amend PROTOCOL.md
+  §1), B (ticketed HTTP download), or C only.
+- **D2.** Bytes under `READ_FILES`, or a separate `READ_FILE_BYTES`.
+- **D3.** Maximum chunk size (proposed 128 KiB) and whether reads count
+  against the normal 20 requests/s limit.
+- **D4.** Where save copies live: a NOVA folder on a USB root (proposed), or
+  inside /data/nova (then the storage rule stays, but console space is used).
+- **D5.** The per-function exceptions saves need (foreground user, running
+  title), or keep saves unsupported.
+- **D6.** Whether copying the sealed-key file as opaque bytes is within the red
+  line.
+- **D7.** Whether save copies may ever be served to a client (they are not in
+  this proposal), and whether a copy made before a NOVA reinstall should stay
+  restorable (it is not in this proposal).
+- **D8.** Confirmation by on-screen code (§5.4 (a), open question 4) as the only
+  route for `MANAGE_SAVES`; nothing ships on a console before it passes the
+  hardware test.
 
 ## 6. Red line
 

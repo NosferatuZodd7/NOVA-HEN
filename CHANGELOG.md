@@ -5,6 +5,34 @@ protocol version.
 
 ## Unreleased
 
+- Draft 1.2 (NOVA-SDK PROTOCOL.md §10, pin moved to `4480563`; **draft, not released, needs hardware
+  test**; protocol v1.0 is not frozen by this):
+  - `files.roots`, `files.list`, `files.stat` (`files.read`, scope `READ_FILES`,
+    opt-in: in no default, granted when requested) and the event
+    `files.roots_changed`. Read-only metadata of roots the platform chose:
+    host fixture roots; on PS4 and PS5 the USB roots `/mnt/usb0..7`, available
+    only while a drive is mounted, probed at start and every 5 s. A lexical
+    path check, then `lstat` per component (a symbolic link is never
+    followed), `realpath` equality and an `O_NOFOLLOW` open of the listed
+    directory. NOVA's data directory, `/dev`, `/proc`, `/sys`, `/kern` and the
+    activators' folders are never shown. No file bytes, no write.
+  - `klog.read` (`klog.read`, scope `READ_KERNEL_LOG`, privileged): a TCP client
+    of the activator's klog service on `127.0.0.1:3232` feeding a bounded ring
+    (2000 lines); never the kernel log device. Started on the first authorized
+    read; `CAPABILITY_UNAVAILABLE` while the service is off. On the consoles the
+    scope is never granted today (no approval prompt), so the relay never runs.
+  - Host: fixture sections `files` and `klog`, `nova-bridge-host --files-dir`
+    and `--klog-port`. New test `files_klog`.
+  - Pairing acceptance is unchanged.
+- v1.1, PS4 and PS5: the pairing code is also shown as an on-screen toast
+  (`sceKernelSendNotificationRequest`, declared as in the SDKs' hello_world
+  sample; a per-function exception to the header rule, see
+  docs/COMPATIBILITY_MATRIX.md). **Needs hardware test before release**: build
+  and link verified only, never run on a console. Standard output is still
+  required and unchanged; the toast is sent off the Bridge thread, once per
+  pairing, only while that pairing is pending, with at most one call in flight;
+  a failed or blocked call is dropped silently. The code is never logged. The
+  host build has no toast (a test double in the tests).
 - Aligned with the NOVA-SDK v1 freeze candidate 2 (pin moved to `4b8f636`;
   PROTOCOL.md, Appendix B now normative):
   - an upgrade request with an `Origin` header is refused with HTTP 403; past

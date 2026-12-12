@@ -235,6 +235,55 @@ private:
     Section s_;
 };
 
+// Draft 1.2. "${FILES_DIR}" in a root path is the simulated tree; "populate": true creates its sample content.
+class HostFiles final : public IFilesProvider {
+public:
+    HostFiles(json j, const std::string& files_dir) : s_{std::move(j)} {
+        auto sub = [&](std::string p) {
+            auto pos = p.find("${FILES_DIR}");
+            if (pos != std::string::npos) p.replace(pos, 12, files_dir);
+            return p;
+        };
+        for (auto& r : s_.j.value("roots", json::array()))
+            roots_.push_back({r.value("id", ""), sub(r.value("path", "")), r.value("mount_point", false)});
+        for (auto& h : s_.j.value("hidden", json::array()))
+            if (h.is_string()) hidden_.push_back(sub(h));
+        if (s_.j.value("populate", false)) populate(files_dir);
+    }
+    ProviderSupport support() const override { return s_.support(); }
+    std::vector<FileRoot> roots() const override { return roots_; }
+    std::vector<std::string> hidden() const override { return hidden_; }
+
+private:
+    static void populate(const std::string& d) {
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        fs::create_directories(d + "/music", ec);
+        fs::create_directories(d + "/private", ec);
+        for (const char* f : {"music/one.flac", "music/two.flac", "music/three.flac", "readme.txt", "private/secret.txt"})
+            if (!fs::exists(d + "/" + f)) (void)write_file_atomic(d + "/" + f, std::string("simulated\n"));
+        fs::create_symlink("/", d + "/escape-link", ec);  // must never be followed
+        fs::create_directory_symlink("music", d + "/inside-link", ec);
+    }
+    Section s_;
+    std::vector<FileRoot> roots_;
+    std::vector<std::string> hidden_;
+};
+
+// Draft 1.2: the port of a simulated klog service on 127.0.0.1 (a test server, or nothing listening).
+class HostKlog final : public IKlogProvider {
+public:
+    HostKlog(json j, int port_override) : s_{std::move(j)} {
+        port_ = static_cast<std::uint16_t>(port_override >= 0 ? port_override : s_.j.value("port", 0));
+    }
+    ProviderSupport support() const override { return s_.support(); }
+    std::uint16_t service_port() const override { return port_; }
+
+private:
+    Section s_;
+    std::uint16_t port_ = 0;
+};
+
 class HostHen final : public IHenProvider {
 public:
     explicit HostHen(json j) : j_(std::move(j)) {}
@@ -278,7 +327,7 @@ private:
 
 class HostNotifier final : public INotifier {
 public:
-    explicit HostNotifier(const HostOptions& o) : show_(o.on_pairing_code), approve_(o.approve_elevated) {}
+    explicit HostNotifier(const HostOptions& o) : show_(o.on_pairing_code), toast_(o.on_pairing_toast), approve_(o.approve_elevated) {}
     Status show_pairing_code(const std::string& client, const std::string& code) override {
         if (!show_) return Status::unavailable("no pairing display configured");
         show_(client, code);
@@ -288,9 +337,13 @@ public:
         if (!approve_) return Outcome<bool>::ok(false);  // no console UI: deny
         return Outcome<bool>::ok(approve_(client, scopes));
     }
+    void toast_pairing_code(const std::string& client, const std::string& code, std::function<bool()> still_pending) override {
+        if (toast_) toast_(client, code, std::move(still_pending));
+    }
 
 private:
     std::function<void(const std::string&, const std::string&)> show_;
+    std::function<void(const std::string&, const std::string&, std::function<bool()>)> toast_;
     std::function<bool(const std::string&, const std::vector<std::string>&)> approve_;
 };
 
@@ -326,6 +379,9 @@ Outcome<Platform> make_host_platform(const HostOptions& opts) {
     p.hen = std::make_unique<HostHen>(f.value("hen", json()));
     p.events = std::make_unique<HostEvents>(f.value("events", json::array()));
     p.notifier = std::make_unique<HostNotifier>(opts);
+    if (f.contains("files"))
+        p.files = std::make_unique<HostFiles>(sect("files"), opts.files_dir.empty() ? opts.data_dir + "-sim-files" : opts.files_dir);
+    if (f.contains("klog")) p.klog = std::make_unique<HostKlog>(sect("klog"), opts.klog_port);
     return Outcome<Platform>::ok(std::move(p));
 }
 

@@ -28,7 +28,7 @@ struct RpcError : std::runtime_error {
 };
 
 // Outcome -> protocol error: Unsupported -> CAPABILITY_UNSUPPORTED, Unavailable ->
-// CAPABILITY_UNAVAILABLE, PermissionDenied -> PERMISSION_DENIED, BackendError -> BACKEND_ERROR.
+// CAPABILITY_UNAVAILABLE, PermissionDenied -> PERMISSION_DENIED, BackendError -> BACKEND_ERROR, NotFound -> NOT_FOUND.
 ErrorInfo to_error(OutcomeCode code, const std::string& message);
 template <class T>
 T unwrap(Outcome<T> o) {
@@ -57,6 +57,7 @@ public:
     std::size_t limit(std::size_t def = 50) const;  // "limit" in 1..200
     std::vector<std::string> str_array(const char* key, std::size_t max_items, std::size_t max_len, bool required) const;
     [[noreturn]] static void invalid(const std::string& why);
+    const nlohmann::json& raw() const { return p_; }
 
 private:
     const nlohmann::json& p_;

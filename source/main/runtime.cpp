@@ -119,13 +119,19 @@ Outcome<std::unique_ptr<Runtime>> Runtime::create(Platform platform, RuntimeOpti
     });
     diag.add_report_section("config", [self] { return config_to_json(self->config_->get()); });
 
+    // Draft 1.2: read-only files metadata and the klog relay (null providers: unsupported).
+    r.files_ = std::make_unique<FilesService>(r.platform_.files.get(), dir, r.bus_);
+    r.klog_ = std::make_unique<KlogRelay>(r.platform_.klog.get(), *r.clock_);
     bridge::BridgeDeps deps{*r.clock_,   *r.log_,      r.bus_,       *r.config_, r.platform_, *r.jobs_,
                             *r.profiles_, *r.plugins_, *r.telemetry_, *r.diagnostics_, *r.games_, compat,
                             dir,          r.opts_.lan_enabled.value_or(cfg.bridge.lan_enabled)};
+    deps.files = r.files_.get();
+    deps.klog = r.klog_.get();
     r.bridge_ = std::make_unique<bridge::Bridge>(deps);
     Status s = r.bridge_->init();
     if (!s) return R::from(s);
     r.jobs_->start();
+    r.files_->start();
     (void)r.plugins_->refresh(cfg.plugins.autoload && !r.recovery_->safe_mode());
     if (r.recovery_->safe_mode())
         r.bus_.publish(BusEvent{"system.warning", {{"title", "Safe mode"}, {"message", "previous run did not shut down cleanly; plugins not loaded"}}});
@@ -153,6 +159,8 @@ void Runtime::stop() {
     if (server_) server_->stop();
     if (bridge_) bridge_->close_all(1001, "shutting down");
     if (jobs_) jobs_->stop();
+    if (files_) files_->stop();
+    if (klog_) klog_->stop();
     if (recovery_ && !keep_marker_) recovery_->end_run();
     if (log_) log_->log(LogLevel::Info, "runtime", "stopped cleanly");
 }

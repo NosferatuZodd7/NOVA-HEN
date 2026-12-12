@@ -16,7 +16,19 @@ const char* kNovaEvents[] = {"hello", "device.connected", "device.disconnected",
                              "update.completed"};
 }  // namespace
 
-CapabilityRegistry::CapabilityRegistry(const Platform& platform) : platform_(platform) { refresh(); }
+CapabilityRegistry::CapabilityRegistry(const Platform& platform, Live live) : platform_(platform), live_(std::move(live)) {
+    refresh();
+}
+
+void CapabilityRegistry::apply_live(P::Capability& c) const {
+    auto it = live_.find(c.id);
+    if (it == live_.end()) return;
+    ProviderSupport s = it->second();
+    c.supported = s.supported;
+    c.available = s.supported && s.available;
+    c.limitations = s.limitations;
+    c.version = "1.2";  // draft: nova-sdk PROTOCOL.md §10
+}
 
 void CapabilityRegistry::refresh() {
     const std::string platform_id = platform_.info->platform_id();
@@ -59,6 +71,10 @@ void CapabilityRegistry::refresh() {
             else if (!s.available) c.limitations.push_back("provider metrics currently unavailable");
             for (auto& l : s.limitations) c.limitations.push_back(l);
             caps.push_back(c);
+        } else if (id == "files.read" || id == "klog.read") {
+            P::Capability c = from_provider(id, m.scope, ProviderSupport{});  // unsupported unless live
+            apply_live(c);
+            caps.push_back(c);
         } else {
             caps.push_back(nova_owned(id, m.scope));
         }
@@ -69,9 +85,14 @@ void CapabilityRegistry::refresh() {
         bool nova_ev = std::find_if(std::begin(kNovaEvents), std::end(kNovaEvents),
                                     [&](const char* n) { return name == n; }) != std::end(kNovaEvents);
         bool plat_ev = std::find(platform_events.begin(), platform_events.end(), std::string(name)) != platform_events.end();
+        if (name == "files.roots_changed") {  // published by the files service (draft 1.2)
+            auto files = live_.find("files.read");
+            plat_ev = files != live_.end() && files->second().supported;
+        }
         P::Capability c = nova_owned(id, P::Scope::ReadSystem);
         c.supported = c.available = nova_ev || plat_ev;
         c.provider = nova_ev ? "nova" : provider_id;
+        if (name == "files.roots_changed") c.version = "1.2";
         caps.push_back(c);
     }
     std::lock_guard<std::mutex> lk(mu_);
@@ -80,8 +101,11 @@ void CapabilityRegistry::refresh() {
 
 std::optional<P::Capability> CapabilityRegistry::find(const std::string& id) const {
     std::lock_guard<std::mutex> lk(mu_);
-    for (const auto& c : caps_)
-        if (c.id == id) return c;
+    for (auto c : caps_)
+        if (c.id == id) {
+            apply_live(c);
+            return c;
+        }
     return std::nullopt;
 }
 
@@ -89,6 +113,7 @@ nlohmann::json CapabilityRegistry::manifest(P::ScopeSet granted) const {
     std::lock_guard<std::mutex> lk(mu_);
     nlohmann::json arr = nlohmann::json::array();
     for (auto c : caps_) {
+        apply_live(c);
         c.granted = !c.permission_required || granted.has(*c.permission_required);
         arr.push_back(P::to_json(c));
     }

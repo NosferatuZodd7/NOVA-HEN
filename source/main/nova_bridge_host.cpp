@@ -20,14 +20,19 @@ void on_signal(int) { g_stop = true; }
 void usage() {
     std::puts(
         "usage: nova-bridge-host [--port N] [--data-dir DIR] [--lan] [--fixtures FILE]\n"
-        "                        [--approve-elevated] [--session-ttl-ms N] [--verbose]\n"
+        "                        [--approve-elevated] [--session-ttl-ms N] [--files-dir DIR]\n"
+        "                        [--klog-port N] [--verbose]\n"
         "  --port N            TCP port (default from config, 7710; 0 = ephemeral)\n"
         "  --data-dir DIR      NOVA data directory (default ./nova-data)\n"
         "  --lan               listen on the LAN address from config instead of 127.0.0.1\n"
         "                      (no TLS in protocol v1: only on a trusted network)\n"
         "  --fixtures FILE     host platform fixture (JSON); default: built-in minimal fixture\n"
-        "  --approve-elevated  simulate console approval of MANAGE_PLUGINS/ADMIN_OPERATIONS\n"
+        "  --approve-elevated  simulate console approval of the privileged scopes\n"
         "                      during pairing (development only; default: deny)\n"
+        "  --files-dir DIR     simulated files tree for the fixture's ${FILES_DIR} (draft 1.2;\n"
+        "                      default: DATA_DIR-sim-files)\n"
+        "  --klog-port N       port of a klog service on 127.0.0.1 to relay (draft 1.2; host\n"
+        "                      tests only, READ_KERNEL_LOG needs --approve-elevated)\n"
         "  --session-ttl-ms N  session lifetime in ms (tests only, e.g. conformance session.expiry)\n"
         "  --verbose           echo logs to stderr\n"
         "The pairing code is printed to stdout. Everything platform-side is simulated.");
@@ -65,6 +70,17 @@ int main(int argc, char** argv) {
             ro.lan_enabled = true;
         } else if (a == "--fixtures") {
             ho.fixture_path = next();
+        } else if (a == "--files-dir") {
+            ho.files_dir = std::filesystem::absolute(next()).string();
+        } else if (a == "--klog-port") {
+            const std::string v = next();
+            char* end = nullptr;
+            const long p = std::strtol(v.c_str(), &end, 10);
+            if (v.empty() || *end || p < 0 || p > 65535) {
+                std::fprintf(stderr, "invalid port %s\n", v.c_str());
+                return 2;
+            }
+            ho.klog_port = static_cast<int>(p);
         } else if (a == "--approve-elevated") {
             approve = true;
         } else if (a == "--session-ttl-ms") {

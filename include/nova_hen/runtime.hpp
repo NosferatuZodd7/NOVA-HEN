@@ -35,6 +35,8 @@ public:
     ProfileManager& profiles() { return *profiles_; }
     PluginManager& plugins() { return *plugins_; }
     UpdateStager& updates() { return *updates_; }
+    FilesService& files() { return *files_; }
+    KlogRelay& klog() { return *klog_; }
     DiagnosticsManager& diagnostics() { return *diagnostics_; }
     EventBus& bus() { return bus_; }
     Logger& log() { return *log_; }
@@ -60,6 +62,8 @@ private:
     std::unique_ptr<DiagnosticsManager> diagnostics_;
     std::unique_ptr<GameContextService> games_;
     std::unique_ptr<UpdateStager> updates_;
+    std::unique_ptr<FilesService> files_;  // before bridge_: the Bridge refers to both
+    std::unique_ptr<KlogRelay> klog_;
     std::unique_ptr<bridge::Bridge> bridge_;
     std::unique_ptr<bridge::BridgeServer> server_;
     std::vector<std::string> config_warnings_;

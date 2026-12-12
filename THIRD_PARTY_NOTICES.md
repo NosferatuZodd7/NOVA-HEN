@@ -2,10 +2,30 @@
 
 | Component | Use | Licence | Shipped in this repository |
 |---|---|---|---|
-| NOVA-SDK (`nova::protocol`, `nova::client` for tests), pinned commit `608526d` | protocol codec, crypto helpers, WebSocket framing | MIT (proposed) | no — built from a sibling checkout or fetched at configure time |
+| NOVA-SDK (`nova::protocol`, `nova::client` for tests), pinned commit `4b8f636` | protocol codec, crypto helpers, WebSocket framing | Apache-2.0, see below | no — built from a sibling checkout or fetched at configure time |
 | nlohmann/json 3.11.3 | JSON (via NOVA-SDK) | MIT | no — vendored in NOVA-SDK |
 | ps4-payload-sdk v0.9 | PS4 payload build profile (`cmake/toolchains/ps4.cmake`) | GPL-3.0-or-later, see below | no — downloaded by the developer or CI |
 | ps5-payload-sdk v0.50 | PS5 payload build profile (`cmake/toolchains/ps5.cmake`) | GPL-3.0-or-later, see below | no — downloaded by the developer or CI |
+
+## NOVA-SDK
+
+NOVA-SDK is licensed under the Apache License, Version 2.0 (its `LICENSE`).
+The payload ELFs link `nova::protocol` statically, so a distributed ELF must
+carry the SDK's `NOTICE` text, reproduced here as of the pinned commit:
+
+```text
+NOVA-SDK
+Copyright 2026 NosferatuZodd7 and NOVA-SDK contributors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product bundles nlohmann/json 3.11.3 (third_party/nlohmann/json.hpp),
+Copyright (c) 2013-2023 Niels Lohmann, licensed under the MIT License
+(third_party/nlohmann/LICENSE.MIT). See THIRD_PARTY_NOTICES.md.
+```
+
+Apache-2.0 code may be combined into a GPL-3.0 work, so it fits the payload
+ELFs described below.
 
 ## Payload SDKs
 

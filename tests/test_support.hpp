@@ -41,13 +41,14 @@ struct InProcConn : nova::hen::bridge::IConnection {
     std::vector<std::string> sent;
     bool closed = false;
     std::uint16_t close_code = 0;
+    std::string close_reason;
     void send_text(const std::string& t) override {
         std::lock_guard<std::mutex> lk(mu);
         if (!closed) sent.push_back(t);
     }
-    void close(std::uint16_t code, const std::string&) override {
+    void close(std::uint16_t code, const std::string& reason) override {
         std::lock_guard<std::mutex> lk(mu);
-        if (!closed) close_code = code;
+        if (!closed) close_code = code, close_reason = reason;
         closed = true;
     }
     std::string remote_address() const override { return remote; }

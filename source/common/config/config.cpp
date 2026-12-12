@@ -101,7 +101,7 @@ ConfigParse read(const json& input) {
     r.int_in("bridge", "port", c.bridge.port, 1024, 65535);
     r.boolean("bridge", "lan_enabled", c.bridge.lan_enabled);
     r.string_if("bridge", "lan_bind_address", c.bridge.lan_bind_address, is_ipv4);
-    r.int_in("bridge", "max_connections", c.bridge.max_connections, 1, 32);
+    r.int_in("bridge", "max_connections", c.bridge.max_connections, 8, 64);  // PROTOCOL.md 1: 8..64
     r.string_if("logging", "level", c.logging.level, [](const std::string& s) { return parse_log_level(s).has_value(); });
     r.int_in("logging", "max_file_bytes", c.logging.max_file_bytes, 16 * 1024, 64 << 20);
     r.int_in("logging", "max_files", c.logging.max_files, 0, 20);

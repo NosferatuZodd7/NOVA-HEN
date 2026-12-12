@@ -22,7 +22,7 @@ to widen them.
 |---|---|---|
 | Device secrets | `devices.json` (0600) on the console; client secure storage | anyone with one can log in as that device |
 | Session keys | memory only | integrity of a session's requests |
-| Pairing code | console screen only, 120 s | grants a new device |
+| Pairing code | the payload's standard output, only while that is the loader's connection to the PC that sent the payload (L3: in cleartext on the LAN); never the console screen, klog, `nova.log` or a protocol message; 120 s | grants a new device |
 | Scopes / privileged operations | device registry | plugin management, device revocation |
 | NOVA config, profiles, plugin state | data directory | availability, exposure (LAN opt-in) |
 | Logs and diagnostic reports | data directory, `diagnostics.*` | could leak secrets if not redacted |
@@ -38,7 +38,12 @@ to widen them.
    some scopes.
 4. **Malicious local homebrew / plugin** on the console: runs in the same
    environment, may read NOVA's data directory.
-5. **Someone with the console in hand**: sees pairing codes, can approve scopes.
+5. **Someone with the console or the loading PC in hand**: sees the pairing
+   code in the loader's terminal on the PC; can reset all pairings through the
+   activator's file access. There is no approval prompt on the consoles, so
+   privileged scopes are never granted there.
+6. **Network file access**: an activator's FTP server or another LAN file
+   service that can read `/data/nova` (L5).
 
 Out of scope: attackers with kernel access on the console, attacks on the
 activator (whichever one put the console in homebrew state), Remote Play traffic
@@ -60,6 +65,60 @@ enabled (`bridge.lan_enabled` or `--lan`), a warning is logged when it is, and
 the docs say to pair only on a trusted network. TLS or an ECDH pairing exchange
 is planned for protocol v1.1.
 
+## Known limitations L3 to L5 (PROTOCOL.md 4.4)
+
+**L3: the pairing code crosses the LAN.** The NOVA Runtime's local output
+channel is the payload's standard output, which payload loaders forward to the
+connection that sent the payload. The code therefore travels in cleartext from
+the console to the loading PC; anyone who can observe that connection (the
+passive observer above) can begin a pairing, read the code and complete it.
+What the NOVA Runtime does, on the PS4 and PS5 builds:
+
+- it prints the code only while its standard output is a connected socket (the
+  loader's connection). If the loader gave standard output to klog, a console
+  device, a pipe or a file, or the connection is gone, it prints nothing and
+  `auth.pair.begin` answers `CAPABILITY_UNAVAILABLE` (retryable): "standard
+  output is not the loader's connection". This also covers activators or
+  autoload paths that forward a payload's standard output to klog, which is
+  commonly readable from the LAN;
+- the code is never logged: the `auth` log lines name the pairing id and the
+  (cleaned) client name only, and log redaction masks `code` values as a
+  second line of defence. Logs are echoed to standard error, which some loaders
+  forward to klog: they never hold the code;
+- the code is in no protocol message, diagnostic report or file.
+
+What it cannot control: what the loader on the console does with that
+connection (a loader that also copies payload output to klog or to its own log
+would leak the code; none we know of does, unverified), what the PC does with
+it (terminal scrollback, logs of the tool that sent the ELF), and whether
+anyone still reads it: a connection that the PC has half-closed looks connected
+until the console's next write fails, so one code may still go out after the PC
+stopped listening (it then reaches nobody but an observer of the LAN).
+Guidance: enable LAN access only on a trusted network, keep the loader
+connection open only while pairing, and close it afterwards.
+
+**L4: revoking one other device is impossible on the consoles.** They never
+grant `ADMIN_OPERATIONS` (no approval prompt), and the NOVA Runtime has no
+local revoke. A device can revoke itself (`auth.devices.revoke` with its own
+`device_id`); a lost phone or TV box cannot be revoked that way. Recovery is to
+reset all pairings:
+
+1. Stop NOVA: use the activator's function that ends a payload if it has one,
+   otherwise reboot the console (NOVA is not installed; it runs only when sent).
+2. With the activator's file access (FTP or file manager), delete
+   `/data/nova/devices.json`. Nothing else holds pairings.
+3. Send the payload again. Every client must pair again; on each client, forget
+   the old pairing (OrbisLink: **Forget the pairing**).
+
+**L5: device secrets at rest.** `devices.json` holds every `device_secret` in
+recoverable form, because the HMAC checks need it. It is written owner-only
+(0600) inside `/data/nova`, but payloads run with broad rights and activators'
+FTP servers typically serve the whole file system, so anything with file access
+to the console can read it and then log in as every paired device. There is no
+directory a default FTP server does not serve. Guidance: do not run an open FTP
+(or other file) service while LAN access is enabled, and reset all pairings
+(L4) after any exposure.
+
 ## Mitigations and their tests
 
 | Threat | Mitigation | Test(s) |
@@ -69,12 +128,17 @@ is planned for protocol v1.1.
 | login brute force | HMAC proof over a fresh server nonce; 5 failed logins / wrong pairing proofs per minute per address (an unknown `pairing_id` is `NOT_FOUND` and not counted: no proof is checked for it) -> `RATE_LIMITED`; same error for unknown, revoked and wrong proof | `security: wrong_login_proof_and_unknown_device`, `failed_logins_are_rate_limited_per_address`, `unknown_pairing_id_is_not_found_and_not_counted` |
 | proof replay on another connection | proof depends on the per-connection `server_nonce` | `security: wrong_login_proof_and_unknown_device` |
 | request replay / tampering | strictly increasing `seq`, HMAC `mac` with the session key, constant-time compare; failure -> `REPLAY_DETECTED` and close | `security: replay_repeated_seq_closes`, `replay_bad_or_missing_mac_closes` |
-| stolen session after expiry | 1 h sessions; a correctly signed request after expiry gets `SESSION_EXPIRED` and is not executed, events stop, the next message closes the connection; no re-login on it (would reuse the session key); a bad signature is still `REPLAY_DETECTED` | `security: session_expires_after_one_hour`, `expired_session_with_bad_signature_is_replay` |
-| lost or compromised client | revocation (console action or `ADMIN_OPERATIONS`) closes the device's connections (after the revoke answer) and blocks login | `security: revoked_device_session_is_closed`, `bridge: admin_device_management_and_revocation` |
+| stolen session after expiry | 1 h sessions; at expiry events stop, the connection gets an id-null `SESSION_EXPIRED`, `session.ended` is published and the connection closes (1008 `expired`), checked about twice a second; a signed request read in between gets `SESSION_EXPIRED` with its id and is not executed; no re-login on that connection (would reuse the session key); a bad signature is still `REPLAY_DETECTED` | `security: session_expires_after_one_hour`, `session_expiry_is_announced_without_a_request`, `expired_session_with_bad_signature_is_replay` |
+| idle unauthenticated connections | closed (1008 `idle`) 30 s after opening without a login, except while a pairing begun on them is pending | `security: pre_login_idle_timeout_spares_a_pending_pairing`, `transport: transport_ticks_close_an_idle_connection` |
+| web pages reaching the Bridge | an upgrade request with an `Origin` header (browsers always send one) is refused with HTTP 403 | `transport: binary_frame_and_bad_path_are_rejected` |
+| hostile client names | `client_name` (1..64 code points) loses control and bidi characters before it is printed with the code, logged or stored | `bridge: client_name_counts_code_points_and_is_cleaned` |
+| pairing code leaking to klog | printed only to a connected-socket standard output (L3 above); never logged | `services: pairing_code_channel_must_be_a_connected_socket` (console path: build verified only) |
+| job results seen by the wrong session | a job's `result` (in `jobs.get`, `jobs.list`, `job.*` events) only for sessions with the scope of the method that started it; `jobs.cancel` needs that scope too | `bridge: job_results_need_the_starting_methods_scope` |
+| lost or compromised client | revocation (`ADMIN_OPERATIONS`, or a session revoking its own device; on the consoles only the latter, see L4) sends each of the device's connections an id-null `UNAUTHENTICATED`, closes them (1008 `revoked`, after the revoke answer) and blocks login | `security: revoked_device_session_is_closed`, `bridge: admin_device_management_and_revocation`, `revoking_its_own_device_needs_no_admin` |
 | no secure random source on a console (unverified whether a payload can read `/dev/urandom`) | RNG probed at start and on every failure; while it fails, pairing and login are refused with `CAPABILITY_UNAVAILABLE`, the `rng` health check is `failing`, the hello keeps a placeholder nonce that is never used; no weaker fallback | `security: no_random_source_at_startup_refuses_pairing_and_login`, `random_source_failing_later_disables_pairing_and_login` |
-| over-privileged clients | default scopes per client kind; `MANAGE_PLUGINS` / `ADMIN_OPERATIONS` only after console approval, asked only after a valid pairing proof | `security: scope_denial`, `elevated_scopes_need_console_approval`, `bridge: permission_defaults_and_elevation` |
+| over-privileged clients | default scopes per client kind; the grant is never more than requested (unknown scope names are ignored); `MANAGE_PLUGINS` / `ADMIN_OPERATIONS` only after console approval, asked only after a valid pairing proof | `security: scope_denial`, `elevated_scopes_need_console_approval`, `bridge: permission_defaults_and_elevation`, `unknown_scope_names_are_ignored_when_pairing` |
 | malformed input | strict envelope decoding, parameter validation, JSON depth limit (NOVA-SDK) | `security: malformed_and_oversized_messages` |
-| memory exhaustion | 256 KiB message limit (close 1009), 8 KiB handshake limit with 5 s timeout, 64 in flight, max 8 connections (503), bounded job history, log ring and notification list | `security: malformed_and_oversized_messages`, `transport: oversized_frame_closes_1009`, `connection_limit_and_graceful_shutdown` |
+| memory exhaustion | 256 KiB message limit (close 1009), 8 KiB handshake limit with 5 s timeout, 64 in flight, 8 connections by default (configurable 8..64; beyond it HTTP 503 with `Retry-After`), bounded job history, log ring and notification list | `security: malformed_and_oversized_messages`, `transport: oversized_frame_closes_1009`, `connection_limit_and_graceful_shutdown` |
 | request floods | 20 req/s per connection, burst 40 | `security: request_rate_limit_per_connection` |
 | secrets in logs or reports | redaction of secret-like keys and long hex runs at log time and again in reports; secrets never logged | `common: redaction_masks_secrets`, `bridge: device_registry_persists_and_is_private` |
 | device secrets on disk read by other users | `devices.json` written 0600, atomic writes | `bridge: device_registry_persists_and_is_private` |
@@ -86,15 +150,20 @@ is planned for protocol v1.1.
 
 ## Residual risks
 
-- No confidentiality on the LAN (above).
-- Device secrets are stored unencrypted in the data directory (0600). Another
+- No confidentiality on the LAN (above), and the pairing code crosses it (L3).
+- Device secrets are stored unencrypted in the data directory (L5). Another
   payload running with the same rights can read them. The console offers no
   per-application secure storage NOVA can rely on.
+- One lost device cannot be revoked on its own on the consoles (L4).
 - Plugins are not isolated from the NOVA process; quarantine only stops loading
   a plugin that keeps failing.
 - The deadline check runs after a handler: a request answered with
   `DEADLINE_EXCEEDED` may still have had its effect.
-- The console UI for pairing codes and approvals is only as trustworthy as the
-  hosting environment's notification path.
+- Sockets have no send timeout. A logged-in client that subscribes and then
+  stops reading can, once its TCP buffer is full, hold up every thread that
+  publishes an event (job worker, other connections' logins and closes), because
+  events are numbered and sent in order Bridge-wide. Planned after the v1 freeze.
+- The pairing code is only as private as the loader's connection and the
+  loading PC (L3).
 - Nothing has been tested on a console; console-specific behaviour (file
   permissions, socket limits, notification delivery) is unverified.

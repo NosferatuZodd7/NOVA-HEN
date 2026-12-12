@@ -29,7 +29,7 @@ AuthResult<T> okr(T v) {
 ScopeSet PermissionManager::grant(ClientKind kind, ScopeSet requested, bool console_approved) {
     ScopeSet allowed = P::default_scopes(kind);
     if (console_approved) allowed = allowed.unite(P::privileged_scopes());
-    return requested.empty() ? P::default_scopes(kind) : requested.intersect(allowed);
+    return requested.intersect(allowed);  // never more than requested (§4.1); the caller resolves "absent" to the default
 }
 
 bool PermissionManager::allowed(ScopeSet session, const std::string& method) {
@@ -83,28 +83,31 @@ Status AuthManager::persist_locked() {
 AuthResult<PairBegin> AuthManager::pair_begin(std::uint64_t conn_id, const std::string& client_name, ClientKind kind,
                                               ScopeSet requested, const std::string& client_nonce) {
     Pending p;
+    p.client_name = P::display_safe(client_name);  // §4.2: untrusted; shown, logged and stored cleaned
+    if (p.client_name.empty())
+        return fail<PairBegin>(P::ErrorCode::InvalidRequest, "params.client_name has no displayable character");
     {
         std::lock_guard<std::mutex> lk(mu_);
         const std::int64_t now = clock_.mono_ms();
         if (pending_ && pending_->expires_mono > now)
-            return fail<PairBegin>(P::ErrorCode::Conflict, "another pairing is pending");
+            return fail<PairBegin>(P::ErrorCode::Conflict, "another pairing is pending",
+                                   {{"retry_after_ms", pending_->expires_mono - now}});
         p.pairing_id = "p-" + P::random_hex(12);
         p.code = P::generate_pairing_code();
         p.client_nonce = client_nonce;
-        p.client_name = client_name;
         p.kind = kind;
         p.requested = requested;
         p.conn_id = conn_id;
         p.expires_mono = now + limits_.pairing_ttl_s * 1000LL;
         pending_ = p;
     }
-    Status shown = notifier_.show_pairing_code(client_name, p.code);
+    Status shown = notifier_.show_pairing_code(p.client_name, p.code);
     if (!shown) {
         std::lock_guard<std::mutex> lk(mu_);
         pending_.reset();
-        return fail<PairBegin>(P::ErrorCode::CapabilityUnavailable, "console cannot display a pairing code");
+        return fail<PairBegin>(P::ErrorCode::CapabilityUnavailable, "no local output channel for the pairing code: " + shown.message());
     }
-    log_.log(LogLevel::Info, "auth", "pairing started for client '" + client_name + "'", p.pairing_id);
+    log_.log(LogLevel::Info, "auth", "pairing started for client '" + p.client_name + "'", p.pairing_id);
     return okr(PairBegin{p.pairing_id, limits_.pairing_ttl_s * 1000LL});
 }
 
@@ -168,13 +171,21 @@ AuthResult<LoginOk> AuthManager::login(const std::string& device_id, const std::
     if (!key) return fail<LoginOk>(P::ErrorCode::Internal, "session key derivation failed");
     it->second.last_seen_ms = clock_.wall_ms();
     (void)persist_locked();
-    return okr(LoginOk{device_id, it->second.client_name, it->second.kind, it->second.scopes, *key,
-                       limits_.session_ttl_s * 1000LL});
+    std::int64_t ttl_ms = limits_.session_ttl_s * 1000LL;
+#ifdef NOVA_HEN_HOST_ONLY
+    if (session_ttl_ms_override_ > 0) ttl_ms = session_ttl_ms_override_;
+#endif
+    return okr(LoginOk{device_id, it->second.client_name, it->second.kind, it->second.scopes, *key, ttl_ms});
 }
 
 void AuthManager::connection_closed(std::uint64_t conn_id) {
     std::lock_guard<std::mutex> lk(mu_);
     if (pending_ && pending_->conn_id == conn_id) pending_.reset();
+}
+
+bool AuthManager::pairing_pending_on(std::uint64_t conn_id) const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return pending_ && pending_->conn_id == conn_id && pending_->expires_mono > clock_.mono_ms();
 }
 
 std::vector<Device> AuthManager::devices() const {

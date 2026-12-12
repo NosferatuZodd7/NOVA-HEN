@@ -60,7 +60,7 @@ json DiagnosticsManager::logs(const std::string& cursor, std::size_t limit, LogL
         const auto& r = recs[i];
         items.push_back({{"seq", r.seq},
                          {"ts", iso8601(r.ts_ms)},
-                         {"level", to_string(r.level)},
+                         {"level", to_string(r.level == LogLevel::Trace ? LogLevel::Debug : r.level)},  // Appendix B
                          {"component", r.component},
                          {"source", r.component},
                          {"correlation_id", r.correlation_id},

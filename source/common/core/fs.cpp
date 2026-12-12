@@ -3,6 +3,7 @@
 
 #include <dirent.h>
 #include <fcntl.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -186,6 +187,14 @@ bool is_within(const std::string& root, const std::string& path) {
     for (std::size_t i = 0; i < r.size(); ++i)
         if (r[i] != p[i]) return false;
     return true;
+}
+
+bool is_connected_socket(int fd) {
+    struct stat st{};
+    if (::fstat(fd, &st) != 0 || !S_ISSOCK(st.st_mode)) return false;
+    sockaddr_storage peer{};
+    socklen_t len = sizeof peer;
+    return ::getpeername(fd, reinterpret_cast<sockaddr*>(&peer), &len) == 0;
 }
 
 }  // namespace nova::hen

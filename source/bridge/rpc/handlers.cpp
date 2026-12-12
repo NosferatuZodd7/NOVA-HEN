@@ -15,20 +15,10 @@ namespace {
 
 json job_result(Outcome<Job> j) { return job_to_json(unwrap(std::move(j))); }
 
-json paginate(const json& all, const Params& p) {
-    std::size_t start = 0;
-    if (auto c = p.opt_str("cursor", 32)) {
-        try {
-            start = std::stoul(*c);
-        } catch (...) {
-            Params::invalid("params.cursor is not a valid cursor");
-        }
-    }
-    const std::size_t limit = p.limit();
-    json items = json::array();
-    for (std::size_t i = start; i < all.size() && items.size() < limit; ++i) items.push_back(all[i]);
-    json out = {{"items", items}};
-    if (start + limit < all.size()) out["next_cursor"] = std::to_string(start + limit);
+// §7: jobs are global, their `result` is not.
+json job_for(const Job& j, ScopeSet scopes) {
+    json out = job_to_json(j);
+    if (!may_see_job_result(j.kind, scopes)) out.erase("result");
     return out;
 }
 
@@ -51,13 +41,13 @@ void register_handlers(Bridge& b) {
     rpc.add("auth.devices.list", [&b](RpcContext&, const Params&) {
         json arr = json::array();
         for (const auto& dev : b.auth_.devices())
-            arr.push_back({{"device_id", dev.device_id},
-                           {"client_name", dev.client_name},
-                           {"client_kind", std::string(P::to_string(dev.kind))},
-                           {"granted_scopes", dev.scopes.to_strings()},
-                           {"paired_at", iso8601(dev.created_ms)},
-                           {"last_seen_at", iso8601(dev.last_seen_ms)},
-                           {"revoked", dev.revoked}});
+            if (!dev.revoked)  // Appendix B: revoked devices are not listed
+                arr.push_back({{"device_id", dev.device_id},
+                               {"client_name", dev.client_name},
+                               {"client_kind", std::string(P::to_string(dev.kind))},
+                               {"granted_scopes", dev.scopes.to_strings()},
+                               {"paired_at", iso8601(dev.created_ms)},
+                               {"last_seen_at", iso8601(dev.last_seen_ms)}});
         return json{{"devices", arr}};
     });
     rpc.add("auth.devices.revoke", [&b](RpcContext& ctx, const Params& p) {
@@ -152,7 +142,7 @@ void register_handlers(Bridge& b) {
     rpc.add("profiles.list", [&d, profile_json](RpcContext&, const Params&) {
         json arr = json::array();
         for (const auto& pr : d.profiles.list()) arr.push_back(profile_json(pr));
-        return json{{"profiles", arr}, {"active", d.profiles.active()}};
+        return json{{"profiles", arr}, {"active_profile", d.profiles.active()}};
     });
     rpc.add("profiles.get", [&d, profile_json](RpcContext&, const Params& p) {
         auto pr = d.profiles.get(p.str("id", 64));
@@ -163,21 +153,21 @@ void register_handlers(Bridge& b) {
         std::string id = p.str("id", 64);
         if (!d.profiles.get(id)) throw RpcError(ErrorCode::NotFound, "no profile " + id);
         unwrap(d.profiles.apply(id));
-        return json{{"active", id}};
+        return json{{"active_profile", d.profiles.active()}};
     });
     rpc.add("profiles.reset", [&d](RpcContext&, const Params&) {
         unwrap(d.profiles.reset());
-        return json{{"active", "default"}};
+        return json{{"active_profile", d.profiles.active()}};
     });
 
     // ---- diagnostics
     rpc.add("diagnostics.getHealth", [&d](RpcContext&, const Params&) { return d.diagnostics.health(); });
     rpc.add("diagnostics.getLogs", [&d](RpcContext&, const Params& p) {
-        LogLevel min = LogLevel::Trace;
+        LogLevel min = LogLevel::Trace;  // Appendix B: trace is reported as debug
         if (auto l = p.opt_str("level", 8)) {
             auto parsed = parse_log_level(*l);
-            if (!parsed) Params::invalid("params.level must be trace|debug|info|warn|error");
-            min = *parsed;
+            if (!parsed || *parsed == LogLevel::Trace) Params::invalid("params.level must be debug|info|warn|error");
+            if (*parsed != LogLevel::Debug) min = *parsed;
         }
         return d.diagnostics.logs(p.opt_str("cursor", 32).value_or(""), p.limit(), min);
     });
@@ -199,7 +189,7 @@ void register_handlers(Bridge& b) {
         for (auto& n : b.notes_)
             if (n.id == id) {
                 n.acknowledged = true;
-                return json{{"acknowledged", true}};
+                return json{{"id", id}, {"acknowledged", true}};
             }
         throw RpcError(ErrorCode::NotFound, "no such notification");
     });
@@ -222,21 +212,22 @@ void register_handlers(Bridge& b) {
     });
 
     // ---- jobs
-    rpc.add("jobs.get", [&d](RpcContext&, const Params& p) {
+    rpc.add("jobs.get", [&d](RpcContext& ctx, const Params& p) {
         auto j = d.jobs.get(p.str("job_id", 64));
         if (!j) throw RpcError(ErrorCode::NotFound, "no such job");
-        return job_to_json(*j);
+        return job_for(*j, ctx.scopes);
     });
-    rpc.add("jobs.list", [&d](RpcContext&, const Params& p) {
-        json all = json::array();
-        for (const auto& j : d.jobs.list()) all.push_back(job_to_json(j));
-        json page = paginate(all, p);
-        json out = {{"jobs", page["items"]}};
-        if (page.contains("next_cursor")) out["next_cursor"] = page["next_cursor"];
-        return out;
+    rpc.add("jobs.list", [&d](RpcContext& ctx, const Params&) {
+        json all = json::array();  // Appendix B: every kept job, not paginated
+        for (const auto& j : d.jobs.list()) all.push_back(job_for(j, ctx.scopes));
+        return json{{"jobs", all}};
     });
-    rpc.add("jobs.cancel", [&d](RpcContext&, const Params& p) {
+    rpc.add("jobs.cancel", [&d](RpcContext& ctx, const Params& p) {
         const std::string id = p.str("job_id", 64);
+        auto j = d.jobs.get(id);
+        if (!j) throw RpcError(ErrorCode::NotFound, "no such job");
+        if (!may_see_job_result(j->kind, ctx.scopes))  // §7: also the starting method's scope
+            throw RpcError(ErrorCode::PermissionDenied, "cancelling a " + j->kind + " job needs the scope of the method that started it");
         switch (d.jobs.cancel(id)) {
             case CancelResult::NotFound: throw RpcError(ErrorCode::NotFound, "no such job");
             case CancelResult::AlreadyFinished: throw RpcError(ErrorCode::Conflict, "job already finished");

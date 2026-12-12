@@ -84,6 +84,10 @@ public:
     AuthResult<LoginOk> login(const std::string& device_id, const std::string& server_nonce,
                               const std::string& client_nonce, const std::string& proof);
     void connection_closed(std::uint64_t conn_id);  // drops a pending pairing owned by it
+    bool pairing_pending_on(std::uint64_t conn_id) const;
+#ifdef NOVA_HEN_HOST_ONLY
+    void set_session_ttl_ms(std::int64_t ms) { session_ttl_ms_override_ = ms; }  // host test hook (conformance)
+#endif
 
     std::vector<Device> devices() const;
     bool is_active(const std::string& device_id) const;
@@ -107,6 +111,9 @@ private:
     const IClock& clock_;
     Logger& log_;
     Config::Security limits_;
+#ifdef NOVA_HEN_HOST_ONLY
+    std::int64_t session_ttl_ms_override_ = 0;
+#endif
     mutable std::mutex mu_;
     std::map<std::string, Device> devices_;
     std::optional<Pending> pending_;

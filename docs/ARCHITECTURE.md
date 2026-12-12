@@ -77,17 +77,25 @@ wires the services, the Bridge and the transport on top of any `Platform`.
 
 ## Request pipeline (`Bridge::on_text`)
 
-1. size limit (256 KiB; the transport closes with 1009 before this point),
-2. strict envelope decode (`nova::protocol::decode_request`),
-3. per-connection in-flight limit (64) and token bucket (20/s, burst 40),
+In the order of PROTOCOL.md §3.1:
+
+1. transport: a message over 256 KiB closes with 1009, a binary frame with 1003,
+   invalid UTF-8 with 1007,
+2. limits: per-connection in-flight limit (64) and token bucket (20/s, burst
+   40) -> `RATE_LIMITED`,
+3. strict envelope decode (`nova::protocol::decode_request`: `id` 1..64
+   characters in 0x21-0x7E, `deadline_ms` 1..3600000, `idempotency_key`
+   1..128) -> `INVALID_REQUEST` / `UNSUPPORTED_VERSION`,
 4. if logged in: `seq` strictly increasing and `mac` valid (otherwise
-   `REPLAY_DETECTED` and close 1008), then session expiry (`SESSION_EXPIRED`,
-   not executed; the next message closes 1008), then device not revoked
-   (`UNAUTHENTICATED` and close 1008),
+   `REPLAY_DETECTED` and close 1008 `replay`), then session expiry
+   (`SESSION_EXPIRED`, not executed, close 1008 `expired`), then device not
+   revoked (`UNAUTHENTICATED` and close 1008 `revoked`),
 5. method lookup (`METHOD_NOT_FOUND`), pre-login whitelist (`UNAUTHENTICATED`),
-6. auth methods are handled by the session layer; for the rest: scope check
-   (`PERMISSION_DENIED`), capability check (`CAPABILITY_UNSUPPORTED` /
-   `CAPABILITY_UNAVAILABLE`),
+6. auth methods are handled by the session layer (a second `auth.login` on a
+   connection is `CONFLICT`); for the rest: capability not supported
+   (`CAPABILITY_UNSUPPORTED`), then scope (`PERMISSION_DENIED`; revoking the
+   session's own device needs no scope), then capability not available
+   (`CAPABILITY_UNAVAILABLE`),
 7. handler via `RpcDispatcher` (parameter validation -> `INVALID_REQUEST`),
 8. deadline check after the handler (`DEADLINE_EXCEEDED`; side effects of the
    handler may already have happened).
@@ -95,10 +103,16 @@ wires the services, the Bridge and the transport on top of any `Platform`.
 ## Threads
 
 - transport: one accept thread, one thread per connection (bounded by
-  `bridge.max_connections`, default 8; extra connections get HTTP 503);
+  `bridge.max_connections`, default 8, configurable 8..64; extra connections
+  get HTTP 503 with `Retry-After: 1`; an upgrade request with an `Origin`
+  header gets HTTP 403). Each connection thread calls `Bridge::tick` about
+  twice a second: it ends an expired session and closes a connection idle for
+  30 s before login (unless a pairing begun on it is pending);
 - one JobManager worker thread;
 - event delivery runs on the publishing thread (job worker, connection thread or
-  platform event source); connection writes are serialized per connection.
+  platform event source); connection writes are serialized per connection, and
+  numbering plus sending of one event is serialized Bridge-wide, so `seq`
+  increases on every connection whichever thread published.
 
 ## Data directory
 
@@ -120,16 +134,21 @@ updates/inbox|current|previous   update staging
 
 ## Result shapes
 
-PROTOCOL.md v1.0 does not fix every result shape and `protocol/schemas/` is still
-empty, so the NOVA Runtime follows the NOVA-SDK client parser:
+Result shapes follow PROTOCOL.md Appendix B, which is normative:
 
 - plain lists: `{"sessions": [...]}`, `{"plugins": [...]}`, `{"profiles": [...],
-  "active": id}`, `{"notifications": [...]}`, `{"jobs": [...], "next_cursor"?}`,
-  `{"devices": [...]}`, `{"metrics": [...]}`, `{"capabilities": [...]}`;
+  "active_profile": id}`, `{"notifications": [...]}`, `{"jobs": [...]}` (every
+  kept job, not paginated), `{"devices": [...]}` (revoked devices are not
+  listed), `{"metrics": [...]}`, `{"capabilities": [...]}`;
+- `profiles.apply` / `profiles.reset` -> `{"active_profile": id}`;
+  `notifications.acknowledge` -> `{"id": id, "acknowledged": true}`;
 - paginated: `games.getLibrary`, `diagnostics.getLogs` -> `{"items": [...],
-  "next_cursor"?}` (cursor is opaque to clients; `limit` 1..200);
+  "next_cursor"?}` (cursor is opaque to clients; `limit` 1..200). Log levels
+  are `debug|info|warn|error`; NOVA's `trace` lines are reported as `debug`;
 - job-returning methods (`plugins.setEnabled`, `diagnostics.getReport`) return the
-  job object of §7.
+  job object of §7. A job's `result` (in `jobs.get`, `jobs.list` and `job.*`
+  events) is included only for sessions holding the scope of the method that
+  started it; `jobs.cancel` needs `MANAGE_JOBS` and that scope.
 
 ## Protocol interpretation choices
 
@@ -140,28 +159,42 @@ Decided with NOVA-SDK (checked by its `nova-conformance` tool):
   counted as a failed attempt;
 - a wrong proof for a live pairing counts towards the same 5 failures per minute
   per address as failed logins;
-- `auth.devices.revoke` answers `{"revoked": "<device_id>"}` first, then closes
-  that device's connections with 1008, including the caller's own;
-- an expired session: the first correctly signed request gets `SESSION_EXPIRED`
-  and is not executed, events stop, and the next message on that connection
-  closes it (1008). There is no re-login on that connection: it would reuse its
-  `server_nonce`, hence the session key;
+- `auth.devices.revoke` answers `{"revoked": "<device_id>"}` first; then each
+  of that device's connections, including the caller's own, gets an id-null
+  `UNAUTHENTICATED` and is closed (1008 `revoked`). Revoking
+  the session's own device needs no `ADMIN_OPERATIONS` (§4.2), so a client can
+  unpair itself on a console that never grants that scope;
+- `requested_scopes`: absent or empty requests the default grant; unknown names
+  are ignored, so a list of only unknown names requests no scope (§4.1);
+- at most one pending pairing: another `auth.pair.begin` gets `CONFLICT` with
+  `details.retry_after_ms`, the pending one's remaining lifetime; closing the
+  connection that began a pairing cancels it. `client_name` and every other
+  string limit count Unicode code points; `client_name` loses control and bidi
+  characters (`nova::protocol::display_safe`) before it is printed, logged or
+  stored;
+- session expiry: at the end of the lifetime events stop, the connection gets
+  an id-null `SESSION_EXPIRED`, `session.ended` is published and the
+  connection closes (1008 `expired`). A signed request read before that (the
+  tick runs about twice a second) gets `SESSION_EXPIRED` with its own id, is
+  not executed, and the same close follows. There is no re-login on that
+  connection: it would reuse its `server_nonce`, hence the session key;
+- close reasons with 1008 are exactly `replay`, `revoked`, `expired` and
+  `idle`; shutdown closes with 1001;
 - `events.subscribe` / `events.unsubscribe` take 1..32 patterns and answer
   `{"subscribed": [...]}`, the connection's patterns after the call;
-  `events.unsubscribe` without `events` removes all.
+  `events.unsubscribe` without `events` removes all. At most 64 patterns per
+  connection: a subscribe that would pass that fails with `INVALID_REQUEST`
+  and leaves the set unchanged (§8).
 
 Where PROTOCOL.md is silent the NOVA Runtime chose:
 
 - privileged scopes are confirmed on the console only after the pairing proof
   was verified, so unauthenticated peers cannot trigger approval prompts;
-- at most 64 subscription patterns per connection (`INVALID_REQUEST` above);
 - `session.started` `{session_id, device_id}` is published at login, after
-  `device.connected`. `session.ended` follows once per session: when a correctly
-  signed request finds it expired (before the `SESSION_EXPIRED` answer), else
-  when its connection closes (also after a revocation or a replay close). An
-  idle expired session therefore ends when it next sends or disconnects; there
-  is no timer. Both are published from the connection's own thread, so they
-  never arrive in the wrong order;
+  `device.connected`. `session.ended` follows once per session: at expiry
+  (after the `SESSION_EXPIRED` error), else when its connection closes (also
+  after a revocation or a replay close). Both are published from the
+  connection's own thread, so they never arrive in the wrong order;
 - `sessions.list` lists only valid sessions (logged in, not expired, not
   revoked; the same test as event delivery), `session_id` as in the events,
   `started_at` the login time. Connections that have not logged in are not

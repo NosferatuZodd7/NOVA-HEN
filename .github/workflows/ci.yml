@@ -11,7 +11,7 @@ permissions:
 # for it (NOVA_SDK_DIR defaults to ../nova-sdk).
 # Same commit as NOVA_SDK_COMMIT in CMakeLists.txt.
 env:
-  NOVA_SDK_REF: 608526daa9376204b559a0aade52294fc8539c94
+  NOVA_SDK_REF: 4b8f636194b45e65e2df03b8d5000030de3e35b9
 
 jobs:
   host:
@@ -49,7 +49,7 @@ jobs:
             -DNOVA_BUILD_TESTS=OFF -DNOVA_BUILD_EXAMPLES=OFF -DNOVA_BUILD_MOCK_BRIDGE=OFF -DNOVA_BUILD_C_API=OFF -DNOVA_INSTALL=OFF
           cmake --build build-sdk -j2 --target nova-conformance
           python3 nova-sdk/conformance/run_with_bridge.py --conformance build-sdk/conformance/nova-conformance \
-            -- --limits --revoke-self -- build/nova-bridge-host --port 0 --approve-elevated
+            -- --limits --revoke-self -- build/nova-bridge-host --port 0
 
   sanitizers:
     runs-on: ubuntu-latest

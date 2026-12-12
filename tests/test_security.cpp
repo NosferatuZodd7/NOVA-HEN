@@ -72,20 +72,76 @@ TEST(session_expires_after_one_hour) {
     env.rt->bus().publish(nova::hen::BusEvent{"job.started", {{"job_id", "j-x"}}});
     CHECK_EQ(c.conn->messages().size(), seen + 1);  // delivered while the session is valid
     env.clock.advance(2'000);
-    // A correctly signed request after expiry is answered SESSION_EXPIRED and not executed.
+    // No events after the lifetime, even before the session is ended.
+    seen = c.conn->messages().size();
+    env.rt->bus().publish(nova::hen::BusEvent{"job.started", {{"job_id", "j-x"}}});
+    CHECK_EQ(c.conn->messages().size(), seen);
+    // A correctly signed request read before tick() ended it: SESSION_EXPIRED with its id, not executed, then
+    // the close (§4.3).
     const std::size_t jobs_before = env.rt->jobs().list().size();
     auto r = c.call("diagnostics.getReport");
     CHECK_EQ(r["error"]["code"], "SESSION_EXPIRED");
     CHECK_EQ(r["error"]["retryable"], false);
     CHECK_EQ(env.rt->jobs().list().size(), jobs_before);
-    CHECK(!c.conn->closed);
-    // No events after expiry, and the next message closes the connection.
-    seen = c.conn->messages().size();
-    env.rt->bus().publish(nova::hen::BusEvent{"job.started", {{"job_id", "j-x"}}});
-    CHECK_EQ(c.conn->messages().size(), seen);
-    c.call("auth.login", {{"device_id", cred->device_id}, {"client_nonce", P::generate_nonce()}, {"proof", std::string(64, '0')}});
     CHECK(c.conn->closed);
     CHECK_EQ(c.conn->close_code, 1008);
+    CHECK_EQ(c.conn->close_reason, "expired");
+}
+
+TEST(session_expiry_is_announced_without_a_request) {
+    nht::Env env;
+    REQUIRE(env.rt != nullptr);
+    TestClient c(env.bridge(), "192.0.2.40"), watcher(env.bridge(), "192.0.2.41");
+    auto cred = c.pair(env, "tv");
+    REQUIRE(TestClient::code_of(c.login(*cred)) == "OK");
+    env.clock.advance(1'000);
+    REQUIRE(TestClient::code_of(watcher.login(*cred)) == "OK");  // logs in later, so it outlives `c`
+    watcher.call("events.subscribe", {{"events", {"session.ended"}}});
+    env.clock.advance(3599'000);
+    env.bridge().tick(c.id);
+    env.bridge().tick(watcher.id);
+    // §4.3: an unsolicited id-null SESSION_EXPIRED, session.ended, then close 1008 "expired".
+    auto msgs = c.conn->messages();
+    REQUIRE(!msgs.empty());
+    CHECK(msgs.back()["id"].is_null());
+    CHECK_EQ(msgs.back()["error"]["code"], "SESSION_EXPIRED");
+    CHECK(c.conn->closed);
+    CHECK_EQ(c.conn->close_code, 1008);
+    CHECK_EQ(c.conn->close_reason, "expired");
+    CHECK(!watcher.conn->closed);
+    auto ended = watcher.events("session.ended");
+    REQUIRE(ended.size() == 1);
+    CHECK_EQ(ended[0]["payload"]["session_id"], "c" + std::to_string(c.id));
+    env.bridge().on_close(c.id);  // the transport's close: no second session.ended
+    CHECK_EQ(watcher.events("session.ended").size(), 1u);
+}
+
+TEST(pre_login_idle_timeout_spares_a_pending_pairing) {
+    nht::Env env;
+    REQUIRE(env.rt != nullptr);
+    TestClient idle(env.bridge(), "192.0.2.42"), pairing(env.bridge(), "192.0.2.43");
+    json b = pairing.call("auth.pair.begin", {{"client_name", "slow-typist"}, {"client_kind", "tv"},
+                                              {"requested_scopes", json::array()}, {"client_nonce", P::generate_nonce()}});
+    REQUIRE(TestClient::code_of(b) == "OK");
+    env.clock.advance(29'000);
+    env.bridge().tick(idle.id);
+    CHECK(!idle.conn->closed);
+    env.clock.advance(1'000);
+    env.bridge().tick(idle.id);
+    env.bridge().tick(pairing.id);
+    CHECK(idle.conn->closed);  // §1: 30 s without login
+    CHECK_EQ(idle.conn->close_code, 1008);
+    CHECK_EQ(idle.conn->close_reason, "idle");
+    CHECK(!pairing.conn->closed);  // its pairing is pending
+    env.clock.advance(89'000);     // 119 s: still pending (the transport ticks twice a second)
+    env.bridge().tick(pairing.id);
+    env.clock.advance(2'000);      // the pairing (120 s) has expired: the 30 s start again
+    env.bridge().tick(pairing.id);
+    CHECK(!pairing.conn->closed);
+    env.clock.advance(28'000);
+    env.bridge().tick(pairing.id);
+    CHECK(pairing.conn->closed);
+    CHECK_EQ(pairing.conn->close_reason, "idle");
 }
 
 TEST(expired_session_with_bad_signature_is_replay) {
@@ -109,6 +165,9 @@ TEST(revoked_device_session_is_closed) {
     CHECK(env.bridge().auth().revoke(cred->device_id));  // local console action
     CHECK(c.conn->closed);
     CHECK_EQ(c.conn->close_code, 1008);
+    CHECK_EQ(c.conn->close_reason, "revoked");
+    CHECK(c.conn->messages().back()["id"].is_null());
+    CHECK_EQ(c.conn->messages().back()["error"]["code"], "UNAUTHENTICATED");
 }
 
 TEST(scope_denial) {
@@ -120,7 +179,8 @@ TEST(scope_denial) {
     CHECK_EQ(c.call("jobs.cancel", {{"job_id", "x"}})["error"]["code"], "PERMISSION_DENIED");
     CHECK_EQ(c.call("profiles.apply", {{"id", "default"}})["error"]["code"], "PERMISSION_DENIED");
     CHECK_EQ(c.call("plugins.setEnabled", {{"id", "sim.overlay"}, {"enabled", false}})["error"]["code"], "PERMISSION_DENIED");
-    CHECK_EQ(c.call("auth.devices.revoke", {{"device_id", cred->device_id}})["error"]["code"], "PERMISSION_DENIED");
+    // Another device needs ADMIN_OPERATIONS; its own does not (PROTOCOL.md 4.2, test_bridge).
+    CHECK_EQ(c.call("auth.devices.revoke", {{"device_id", "dev-someone-else"}})["error"]["code"], "PERMISSION_DENIED");
 }
 
 TEST(elevated_scopes_need_console_approval) {
@@ -132,8 +192,6 @@ TEST(elevated_scopes_need_console_approval) {
     CHECK(c.granted == json({"READ_SYSTEM"}));
     REQUIRE(TestClient::code_of(c.login(*cred)) == "OK");
     CHECK_EQ(c.call("auth.devices.list")["error"]["code"], "PERMISSION_DENIED");
-    CHECK_EQ(c.call("auth.pair.begin", {{"client_name", "x"}, {"client_kind", "tv"}, {"requested_scopes", {"ROOT"}},
-                                        {"client_nonce", P::generate_nonce()}})["error"]["code"], "INVALID_REQUEST");
 }
 
 TEST(pairing_lockout_after_three_wrong_proofs) {
@@ -162,6 +220,9 @@ TEST(pairing_expires_after_120s_and_is_single_and_bound) {
     const std::string nonce = P::generate_nonce();
     std::string pid = begin(c, nonce);
     CHECK_EQ(begin(intruder, P::generate_nonce()), "CONFLICT");  // one pending pairing at most
+    auto busy = intruder.call("auth.pair.begin", {{"client_name", "x"}, {"client_kind", "tv"},
+                                                  {"client_nonce", P::generate_nonce()}});
+    CHECK_EQ(busy["error"]["details"]["retry_after_ms"], 120'000);  // §4.2: the pending pairing's remaining lifetime
     // Another connection cannot complete it, even with the right code.
     auto stolen = intruder.call("auth.pair.complete", {{"pairing_id", pid}, {"proof", P::pairing_proof(env.last_code, pid, nonce)}});
     CHECK_EQ(stolen["error"]["code"], "NOT_FOUND");
@@ -253,6 +314,16 @@ TEST(malformed_and_oversized_messages) {
     CHECK_EQ(c.send_raw(R"({"protocol":"nova.bridge","version":"1.1","id":"a4","method":"system.getInfo","future":1})", "a4")["status"],
              "success");  // minor versions and unknown fields are accepted
     CHECK_EQ(c.call("auth.pair.begin", {{"client_name", 5}})["error"]["code"], "INVALID_REQUEST");
+    // Envelope limits (PROTOCOL.md 2): id 1..64 chars in 0x21-0x7E, deadline_ms 1..3600000, idempotency_key 1..128.
+    auto bad = c.send_raw(R"({"protocol":"nova.bridge","version":"1.0","id":"a b","method":"system.getInfo"})", "");
+    CHECK_EQ(bad["error"]["code"], "INVALID_REQUEST");
+    CHECK(bad["id"].is_null());
+    for (const char* extra : {R"("deadline_ms":0)", R"("deadline_ms":3600001)"})
+        CHECK_EQ(c.send_raw(std::string(R"({"protocol":"nova.bridge","version":"1.0","id":"a5","method":"system.getInfo",)") + extra + "}", "a5")["error"]["code"],
+                 "INVALID_REQUEST");
+    CHECK_EQ(c.send_raw(R"({"protocol":"nova.bridge","version":"1.0","id":"a6","method":"system.getInfo","idempotency_key":")" +
+                            std::string(129, 'k') + "\"}", "a6")["error"]["code"],
+             "INVALID_REQUEST");
     std::string big = R"({"protocol":"nova.bridge","version":"1.0","id":"big","method":"system.getInfo","params":{"x":")" +
                       std::string(300 * 1024, 'a') + "\"}}";
     c.send_raw(big, "");
@@ -276,6 +347,7 @@ TEST(replay_repeated_seq_closes) {
     r.id = "s2";
     CHECK_EQ(c.send_raw(P::sign_request(r, 5, c.key), "s2")["error"]["code"], "REPLAY_DETECTED");
     CHECK(c.conn->closed);
+    CHECK_EQ(c.conn->close_reason, "replay");
 }
 
 TEST(replay_bad_or_missing_mac_closes) {

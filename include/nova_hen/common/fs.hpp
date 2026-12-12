@@ -28,6 +28,10 @@ std::string parent_dir(const std::string& path);
 
 // True if `rel` is a safe relative path: non-empty, not absolute, no "..", no NUL/backslash.
 bool is_safe_relative_path(const std::string& rel);
+
+// True if `fd` is a socket with a connected peer. The console payloads show the pairing code only on
+// such a stdout (the loader's connection), never on klog, a console device, a pipe or a file (PROTOCOL.md 4.2).
+bool is_connected_socket(int fd);
 // True if `path` (after lexical normalization) is `root` or inside it.
 bool is_within(const std::string& root, const std::string& path);
 

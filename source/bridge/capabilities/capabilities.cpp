@@ -8,9 +8,10 @@ namespace nova::hen::bridge {
 namespace P = nova::protocol;
 
 namespace {
-// Events NOVA itself emits on every platform.
+// Events NOVA itself emits on every platform. Only events with a publish site belong here:
+// system.health_changed has none (apps poll system.getHealth).
 const char* kNovaEvents[] = {"hello", "device.connected", "device.disconnected", "session.started", "session.ended",
-                             "plugin.loaded", "plugin.failed", "system.warning", "system.health_changed",
+                             "plugin.loaded", "plugin.failed", "system.warning",
                              "job.started", "job.progress", "job.completed", "job.failed", "job.cancelled",
                              "update.completed"};
 }  // namespace

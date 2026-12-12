@@ -67,7 +67,7 @@ The same with `ps4` and `PS4_PAYLOAD_SDK`. SDK releases, versions and checksums 
 [`docs/BASELINE_BUILDS.md`](docs/BASELINE_BUILDS.md). The payload is meant for a console already in homebrew state
 (any activator); it was never run on one. The file names keep the legacy `nova-hen-` prefix. It keeps its data in `/data/nova`, listens on port 7710 on
 `127.0.0.1` unless `bridge.lan_enabled` is set in `/data/nova/config.json`, prints the pairing code on its
-standard output, and never grants `MANAGE_PLUGINS` or `ADMIN_OPERATIONS` (there is no console approval prompt).
+standard output only while that is the loader's connection (otherwise pairing is refused), and never grants `MANAGE_PLUGINS` or `ADMIN_OPERATIONS` (there is no console approval prompt).
 
 ## Layout
 

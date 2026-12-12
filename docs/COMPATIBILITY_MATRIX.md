@@ -42,15 +42,17 @@ of every v1 Bridge). Status words:
 |---|---|---|---|---|---|
 | Find the Bridge (port 7710, `/nova/v1`) | `events.hello` | implemented (host-sim) | build-only | build-only | `transport.*`, `hello.*` |
 | Console identity before pairing (`platform`, `bridge_version`, `protocol_version`) | `system.info` | implemented (host-sim) | build-only | build-only | `system.info_prelogin_reduced` |
-| Pairing with the 6-digit code | — (`auth.pair.begin`, `auth.pair.complete`) | implemented (host-sim) | build-only; code on the payload's stdout | build-only; code on the payload's stdout | `pairing.*`, `limits.unknown_pairing_not_counted` |
+| Pairing with the 6-digit code | — (`auth.pair.begin`, `auth.pair.complete`) | implemented (host-sim) | build-only; code on the payload's stdout, only while that is the loader's connection, else pairing is refused (`CAPABILITY_UNAVAILABLE`) | build-only; same as PS4 | `pairing.*`, `limits.unknown_pairing_not_counted` |
 | Login, per-message MAC | — (`auth.login`) | implemented (host-sim) | build-only | build-only | `login.*`, `mac.*`, `seq.*` |
 | Capability manifest | `system.capabilities` | implemented (host-sim) | build-only | build-only | `capabilities.*` |
 | Console identity after login (`firmware`, `provider`, `compatibility`) | `system.info` | implemented (host-sim) | build-only; `firmware` absent (Unsupported), target `unlisted` | build-only; same | `system.info_full` |
 | Status panel: uptime, connections, LAN | `system.status` | implemented (host-sim) | build-only | build-only | this repository's tests |
 | Health line | `system.health`, `diagnostics` | implemented (host-sim) | build-only | build-only | this repository's tests |
-| Live updates | `events`, `events.system.health_changed`, `events.system.warning`, `events.device.connected`, `events.device.disconnected` | implemented (host-sim) | build-only | build-only | `events.*` |
+| Live updates | `events`, `events.system.warning`, `events.device.connected`, `events.device.disconnected` | implemented (host-sim) | build-only | build-only | `events.*` |
+| Health changes | `events.system.health_changed`: reported unsupported, NOVA never sends it; apps poll `system.getHealth` (`system.health`, row above) | not implemented | not implemented | not implemented | this repository's tests |
 | Progress of long operations | `jobs`, `events.job.started` … `events.job.cancelled` | implemented (host-sim) | build-only | build-only | `jobs.*` |
-| Revoke a paired device from the app | `auth.devices` (`ADMIN_OPERATIONS`) | implemented (host-sim, simulated console approval) | build-only, never granted: no console approval prompt; delete the device from `/data/nova/devices.json` instead | same as PS4 | `auth.revoke_self` |
+| Unpair this app (revoke its own device) | `auth.devices.revoke` of the session's own `device_id`, no scope needed | implemented (host-sim) | build-only | build-only | `auth.revoke_self` |
+| Revoke another paired device from the app | `auth.devices` (`ADMIN_OPERATIONS`) | implemented (host-sim, simulated console approval) | build-only, never granted: no console approval prompt; reset all pairings instead ([SECURITY_THREAT_MODEL.md](SECURITY_THREAT_MODEL.md), L4) | same as PS4 | this repository's tests |
 | Install a package | — | not planned for v1 | not planned for v1 | not planned for v1 | — |
 | Rest mode / wake | — | not planned for v1 | not planned for v1 | not planned for v1 | — |
 
@@ -115,7 +117,7 @@ NOVA-SDK and, for the consoles, a function declared in a public SDK header.
 | `games.active`, `games.library` | Tested | Unsupported | Unsupported |
 | `plugins.read`, `plugins.manage` | Tested | Unsupported (plugin loading not implemented) | Unsupported (plugin loading not implemented) |
 | `telemetry.metrics` | Tested; fixture metrics marked `estimated` | NOVA's own metrics only; provider metrics unsupported | NOVA's own metrics only; provider metrics unsupported |
-| `auth.devices.*` (needs `ADMIN_OPERATIONS`) | Tested with a simulated approver | Never granted (no console approval prompt) | Never granted |
+| `auth.devices.*` (needs `ADMIN_OPERATIONS`, except revoking the session's own device) | Tested with a simulated approver | Own device: build verified; others: never granted (no console approval prompt) | Same as PS4 |
 
 ## Platform interfaces
 

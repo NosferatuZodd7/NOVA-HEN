@@ -6,6 +6,7 @@
 #include "nova_hen/common/fs.hpp"
 
 #include "nova_hen/bridge/rate_limiter.hpp"
+#include "nova_hen/common/bounds.hpp"
 #include "nova_hen_test.hpp"
 #include "test_support.hpp"
 
@@ -40,8 +41,9 @@ TEST(failed_login_limiter_5_per_minute) {
 }
 
 TEST(permission_defaults_and_elevation) {
-    auto tv = PermissionManager::grant(P::ClientKind::Tv, {}, false);
+    auto tv = PermissionManager::grant(P::ClientKind::Tv, P::default_scopes(P::ClientKind::Tv), false);
     CHECK(tv == P::default_scopes(P::ClientKind::Tv));
+    CHECK(PermissionManager::grant(P::ClientKind::Tv, {}, false).empty());  // the caller resolves "default"
     CHECK(!tv.has(P::Scope::ManageJobs));
     P::ScopeSet want{P::Scope::ReadSystem, P::Scope::AdminOperations, P::Scope::ManagePlugins};
     auto denied = PermissionManager::grant(P::ClientKind::Desktop, want, false);
@@ -81,6 +83,7 @@ TEST(pair_login_and_core_methods) {
     auto login = c.login(*cred);
     REQUIRE(TestClient::code_of(login) == "OK");
     CHECK_EQ(login["result"]["session_expires_in_ms"], 3600000);
+    CHECK_EQ(TestClient::code_of(c.login(*cred)), "CONFLICT");  // one login per connection
     CHECK(login["result"]["capabilities"].is_array());
 
     auto info = c.call("system.getInfo");
@@ -100,8 +103,8 @@ TEST(pair_login_and_core_methods) {
     CHECK_EQ(c.call("plugins.getInfo", {{"id", "x"}})["error"]["code"], "NOT_FOUND");
     auto metrics = c.call("telemetry.getMetrics")["result"]["metrics"];
     CHECK(metrics.size() == 4);
-    CHECK_EQ(c.call("profiles.list")["result"]["active"], "default");
-    CHECK_EQ(c.call("profiles.apply", {{"id", "default"}})["result"]["active"], "default");
+    CHECK_EQ(c.call("profiles.list")["result"]["active_profile"], "default");  // Appendix B
+    CHECK_EQ(c.call("profiles.apply", {{"id", "default"}})["result"]["active_profile"], "default");
     CHECK_EQ(c.call("profiles.get", {{"id", "nope"}})["error"]["code"], "NOT_FOUND");
     CHECK(c.call("diagnostics.getLogs", {{"limit", 5}})["result"]["items"].size() <= 5);
     CHECK_EQ(c.call("diagnostics.getLogs", {{"level", "loud"}})["error"]["code"], "INVALID_REQUEST");
@@ -138,6 +141,13 @@ TEST(capabilities_come_from_provider_declarations) {
     CHECK(!find("telemetry.metrics")["limitations"].empty());
     CHECK_EQ(c.call("games.getActive")["error"]["code"], "CAPABILITY_UNAVAILABLE");
     CHECK_EQ(c.call("plugins.list")["error"]["code"], "CAPABILITY_UNSUPPORTED");
+    // PROTOCOL.md 3.1: support, then scope, then availability.
+    CHECK_EQ(c.call("plugins.setEnabled", {{"id", "x"}, {"enabled", false}})["error"]["code"], "CAPABILITY_UNSUPPORTED");
+    TestClient narrow(env.bridge(), "192.0.2.21");
+    auto ncred = narrow.pair(env, "tv", {"READ_SYSTEM"});
+    REQUIRE(ncred.has_value());
+    REQUIRE(TestClient::code_of(narrow.login(*ncred)) == "OK");
+    CHECK_EQ(narrow.call("games.getActive")["error"]["code"], "PERMISSION_DENIED");
     CHECK_EQ(c.call("telemetry.getMetrics")["result"]["metrics"].size(), 3u);  // NOVA metrics + provider status
 }
 
@@ -166,7 +176,9 @@ TEST(jobs_and_events_flow) {
     CHECK_EQ(c.call("jobs.get", {{"job_id", id}})["result"]["state"], "completed");
     CHECK_EQ(c.call("jobs.cancel", {{"job_id", id}})["error"]["code"], "CONFLICT");
     CHECK_EQ(c.call("jobs.get", {{"job_id", "job-x"}})["error"]["code"], "NOT_FOUND");
-    CHECK(c.call("jobs.list", {{"limit", 1}})["result"]["jobs"].size() == 1);
+    auto all_jobs = c.call("jobs.list", {{"limit", 1}})["result"];  // Appendix B: not paginated
+    CHECK_EQ(all_jobs["jobs"].size(), env.rt->jobs().list().size());
+    CHECK(!all_jobs.contains("next_cursor"));
 
     auto pj = c.call("plugins.setEnabled", {{"id", "sim.overlay"}, {"enabled", false}});
     REQUIRE(TestClient::code_of(pj) == "OK");
@@ -241,6 +253,11 @@ TEST(admin_device_management_and_revocation) {
     CHECK_EQ(admin.call("auth.devices.revoke", {{"device_id", tcred->device_id}})["result"]["revoked"], tcred->device_id);
     CHECK(tv.conn->closed);
     CHECK_EQ(tv.conn->close_code, 1008);
+    CHECK_EQ(tv.conn->close_reason, "revoked");
+    auto notice = tv.conn->messages().back();  // §4.2: id-null UNAUTHENTICATED before the close
+    CHECK(notice["id"].is_null());
+    CHECK_EQ(notice["error"]["code"], "UNAUTHENTICATED");
+    CHECK_EQ(admin.call("auth.devices.list")["result"]["devices"].size(), 1u);  // revoked devices are not listed
     CHECK_EQ(admin.call("auth.devices.revoke", {{"device_id", "d-none"}})["error"]["code"], "NOT_FOUND");
     // A revoked device cannot log in again.
     TestClient tv2(env.bridge(), "192.0.2.21");
@@ -272,6 +289,11 @@ TEST(session_events_and_sessions_list) {
     for (auto& cap : login["result"]["capabilities"])
         if (cap["id"] == "events.session.started" || cap["id"] == "events.session.ended") supported += cap["supported"] == true;
     CHECK_EQ(supported, 2);
+    // Never published, so never claimed: apps poll system.getHealth.
+    int health_unsupported = 0;
+    for (auto& cap : login["result"]["capabilities"])
+        if (cap["id"] == "events.system.health_changed") health_unsupported += cap["supported"] == false && cap["available"] == false;
+    CHECK_EQ(health_unsupported, 1);
     obs.call("events.subscribe", {{"events", {"session.*", "device.disconnected"}}});
     auto count = [&](const std::string& event, const std::string& key, const std::string& value) {
         int n = 0;
@@ -323,6 +345,56 @@ TEST(session_events_and_sessions_list) {
     CHECK_EQ(obs.events("session.started").size(), 2u);  // a and r; nothing for anon
 }
 
+TEST(revoking_its_own_device_needs_no_admin) {
+    nht::Env env;
+    REQUIRE(env.rt != nullptr);
+    TestClient tv(env.bridge());
+    auto cred = tv.pair(env, "tv");
+    REQUIRE(TestClient::code_of(tv.login(*cred)) == "OK");
+    TestClient other(env.bridge(), "192.0.2.21");
+    auto ocred = other.pair(env, "tv");
+    REQUIRE(TestClient::code_of(other.login(*ocred)) == "OK");
+    TestClient tv2(env.bridge(), "192.0.2.22");  // a second connection of the same device
+    REQUIRE(TestClient::code_of(tv2.login(*cred)) == "OK");
+    CHECK_EQ(tv.call("auth.devices.revoke", {{"device_id", ocred->device_id}})["error"]["code"], "PERMISSION_DENIED");
+    CHECK_EQ(tv.call("auth.devices.list")["error"]["code"], "PERMISSION_DENIED");
+    CHECK_EQ(tv.call("auth.devices.revoke", {{"device_id", cred->device_id}})["result"]["revoked"], cred->device_id);
+    CHECK(tv.conn->closed && tv2.conn->closed && !other.conn->closed);
+    CHECK_EQ(tv.conn->close_code, 1008);
+    TestClient again(env.bridge(), "192.0.2.23");
+    CHECK_EQ(TestClient::code_of(again.login(*cred)), "UNAUTHENTICATED");
+}
+
+TEST(unknown_scope_names_are_ignored_when_pairing) {
+    nht::Env env;
+    REQUIRE(env.rt != nullptr);
+    auto granted = [&](std::vector<std::string> scopes, const std::string& remote) {
+        TestClient c(env.bridge(), remote);
+        auto cred = c.pair(env, "tv", std::move(scopes));
+        return cred ? c.granted : json("pairing failed");
+    };
+    CHECK_EQ(granted({"READ_SYSTEM", "FUTURE_SCOPE"}, "192.0.2.21"), json({"READ_SYSTEM"}));
+    CHECK_EQ(granted({"FUTURE_SCOPE"}, "192.0.2.22"), json::array());  // only unknown names: no scope
+    CHECK_EQ(granted({}, "192.0.2.23").size(), P::default_scopes(P::ClientKind::Tv).to_strings().size());
+}
+
+TEST(subscription_limit_leaves_the_set_unchanged) {
+    nht::Env env;
+    REQUIRE(env.rt != nullptr);
+    TestClient c(env.bridge());
+    auto cred = c.pair(env, "tv");
+    REQUIRE(TestClient::code_of(c.login(*cred)) == "OK");
+    auto names = [](const std::string& prefix, int n) {
+        json a = json::array();
+        for (int i = 0; i < n; ++i) a.push_back(prefix + ".e" + std::to_string(i));
+        return a;
+    };
+    CHECK_EQ(c.call("events.subscribe", {{"events", names("a", 32)}})["result"]["subscribed"].size(), 32u);
+    CHECK_EQ(c.call("events.subscribe", {{"events", names("b", 9)}})["result"]["subscribed"].size(), 41u);
+    CHECK_EQ(c.call("events.subscribe", {{"events", names("c", 30)}})["error"]["code"], "INVALID_REQUEST");
+    CHECK_EQ(c.call("events.unsubscribe", {{"events", {"none.x"}}})["result"]["subscribed"].size(), 41u);
+}
+
 TEST(device_registry_persists_and_is_private) {
     nht::Env env;
     REQUIRE(env.rt != nullptr);
@@ -343,3 +415,108 @@ TEST(device_registry_persists_and_is_private) {
 }
 
 NHT_MAIN()
+
+TEST(event_seq_increases_on_every_connection_with_concurrent_publishers) {
+    nht::Env env;
+    REQUIRE(env.rt != nullptr);
+    TestClient c(env.bridge());
+    auto cred = c.pair(env, "tv");
+    REQUIRE(TestClient::code_of(c.login(*cred)) == "OK");
+    c.call("events.subscribe", {{"events", {"system.*"}}});
+    std::vector<std::thread> publishers;
+    for (int t = 0; t < 4; ++t)
+        publishers.emplace_back([&env] {
+            for (int i = 0; i < 300; ++i) env.rt->bus().publish(BusEvent{"system.warning", {{"title", "t"}, {"message", "m"}}});
+        });
+    for (auto& t : publishers) t.join();
+    std::uint64_t last = 0, out_of_order = 0, n = 0;
+    for (auto& m : c.conn->messages()) {
+        if (m.value("type", "") != "event") continue;
+        out_of_order += m["seq"].get<std::uint64_t>() <= last;
+        last = m["seq"].get<std::uint64_t>();
+        ++n;
+    }
+    CHECK_EQ(out_of_order, 0u);  // PROTOCOL.md 2: seq is monotonic per Bridge, so per connection too
+    CHECK_EQ(n, 1201u);          // hello + 1200 warnings
+}
+
+TEST(job_results_need_the_starting_methods_scope) {
+    nht::Env env;
+    REQUIRE(env.rt != nullptr);
+    TestClient owner(env.bridge(), "192.0.2.50");
+    auto ocred = owner.pair(env, "desktop", {"READ_SYSTEM", "READ_DIAGNOSTICS"});
+    REQUIRE(TestClient::code_of(owner.login(*ocred)) == "OK");
+    TestClient other(env.bridge(), "192.0.2.51");
+    auto xcred = other.pair(env, "desktop", {"READ_SYSTEM", "MANAGE_JOBS"});  // no READ_DIAGNOSTICS
+    REQUIRE(TestClient::code_of(other.login(*xcred)) == "OK");
+    for (auto* c : {&owner, &other}) c->call("events.subscribe", {{"events", {"job.completed"}}});
+    const std::string id = owner.call("diagnostics.getReport")["result"]["job_id"];
+    REQUIRE(env.rt->jobs().wait(id, 3000).has_value());
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    // §7: jobs are global, their result is not.
+    CHECK(owner.call("jobs.get", {{"job_id", id}})["result"].contains("result"));
+    auto seen = other.call("jobs.get", {{"job_id", id}})["result"];
+    CHECK_EQ(seen["state"], "completed");
+    CHECK(!seen.contains("result"));
+    const json listed = other.call("jobs.list")["result"]["jobs"];
+    for (auto& j : listed) CHECK(!j.contains("result"));
+    REQUIRE(owner.events("job.completed").size() == 1);
+    REQUIRE(other.events("job.completed").size() == 1);
+    CHECK(owner.events("job.completed")[0]["payload"].contains("result"));
+    CHECK(!other.events("job.completed")[0]["payload"].contains("result"));
+    CHECK_EQ(owner.events("job.completed")[0]["seq"], other.events("job.completed")[0]["seq"]);  // one event
+    // jobs.cancel needs MANAGE_JOBS and the starting method's scope.
+    CHECK_EQ(other.call("jobs.cancel", {{"job_id", id}})["error"]["code"], "PERMISSION_DENIED");
+}
+
+TEST(appendix_b_result_shapes) {
+    nht::Env env;
+    env.approve = true;
+    REQUIRE(env.rt != nullptr);
+    TestClient c(env.bridge());
+    auto cred = c.pair(env, "desktop", {"READ_SYSTEM", "READ_DIAGNOSTICS", "MANAGE_PROFILES", "ADMIN_OPERATIONS"});
+    REQUIRE(TestClient::code_of(c.login(*cred)) == "OK");
+    CHECK_EQ(c.call("profiles.reset")["result"], json({{"active_profile", "default"}}));
+    env.rt->bus().publish(BusEvent{"system.warning", {{"title", "t"}, {"message", "m"}}});
+    const std::string nid = c.call("notifications.list")["result"]["notifications"][0]["id"];
+    CHECK_EQ(c.call("notifications.acknowledge", {{"id", nid}})["result"], json({{"id", nid}, {"acknowledged", true}}));
+    env.rt->log().set_level(LogLevel::Trace);
+    env.rt->log().log(LogLevel::Trace, "test", "a trace line");
+    auto logs = c.call("diagnostics.getLogs", {{"level", "debug"}})["result"]["items"];
+    bool trace_seen = false;
+    for (auto& l : logs) {
+        CHECK(l["level"] == "debug" || l["level"] == "info" || l["level"] == "warn" || l["level"] == "error");
+        trace_seen = trace_seen || l["message"] == "a trace line";
+    }
+    CHECK(trace_seen);  // trace is reported as debug and kept by a debug filter
+    CHECK_EQ(c.call("diagnostics.getLogs", {{"level", "trace"}})["error"]["code"], "INVALID_REQUEST");
+    // Appendix B bounds: at most 100 notifications (oldest dropped first), each item within 2 KiB.
+    for (int i = 0; i < 120; ++i)
+        env.rt->bus().publish(BusEvent{"system.warning", {{"title", std::string(500, '"')}, {"message", "w" + std::to_string(i) + std::string(5000, '\\')}}});
+    const json notes = c.call("notifications.list")["result"]["notifications"];
+    CHECK_EQ(notes.size(), kMaxNotifications);
+    CHECK_EQ(notes.back()["message"].get<std::string>().substr(0, 4), "w119");
+    for (const auto& n : notes) CHECK(fits_list_item(n));
+}
+
+TEST(client_name_counts_code_points_and_is_cleaned) {
+    nht::Env env;
+    REQUIRE(env.rt != nullptr);
+    std::string a64;
+    for (int i = 0; i < 64; ++i) a64 += "\xc3\xa3";  // U+00E3: 64 code points, 128 bytes
+    auto begin = [](TestClient& c, const std::string& name) {
+        return c.call("auth.pair.begin", {{"client_name", name}, {"client_kind", "tv"}, {"client_nonce", P::generate_nonce()}});
+    };
+    {
+        TestClient a(env.bridge());
+        CHECK_EQ(TestClient::code_of(begin(a, a64 + "\xc3\xa3")), "INVALID_REQUEST");
+        CHECK_EQ(TestClient::code_of(begin(a, a64)), "OK");
+        CHECK_EQ(env.last_pair_client, a64);
+    }  // closing the connection cancels its pairing (§4.2)
+    TestClient b(env.bridge());
+    // C0 (ESC), C1 (U+0085), DEL, RLO (U+202E) and LRI (U+2066) are removed before display and logging.
+    CHECK_EQ(TestClient::code_of(begin(b, "tv\x1b[2J\xc2\x85\x7f-\xe2\x80\xae" "evil\xe2\x81\xa6")), "OK");
+    CHECK_EQ(env.last_pair_client, "tv[2J-evil");
+    TestClient c(env.bridge());
+    CHECK_EQ(TestClient::code_of(begin(c, "\x1b\xe2\x80\xae")), "INVALID_REQUEST");  // nothing left after cleaning
+}

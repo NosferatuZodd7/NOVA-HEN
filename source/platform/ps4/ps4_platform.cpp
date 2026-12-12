@@ -10,11 +10,13 @@
 #include <sys/sysctl.h>
 #include <sys/types.h>
 #include <sys/user.h>
+#include <unistd.h>
 
 #include <cstdio>
 #include <vector>
 
 #include "nova_hen/bridge/bridge.hpp"
+#include "nova_hen/common/fs.hpp"
 
 namespace nova::hen::ps4 {
 
@@ -145,13 +147,16 @@ public:
     void set_sink(Sink) override {}
 };
 
-// The pairing code goes to the payload's standard output, which payload loaders
-// usually forward to the connection that sent the payload. No on-screen
-// notification API is declared in the SDK's public headers. Never to klog:
-// klog is commonly readable from the LAN.
+// The pairing code goes only to the payload's standard output, and only while that is a connected socket:
+// the loader's connection to the PC that sent the payload (PROTOCOL.md 4.2; L3: that connection crosses the
+// LAN in cleartext). When the loader gave stdout to klog, a console device, a pipe or a file, or the PC has
+// closed it, nothing is printed and pairing is refused: klog is commonly readable from the LAN. No on-screen
+// notification API is declared in the SDK's public headers.
 class Notifier final : public INotifier {
 public:
     Status show_pairing_code(const std::string& client, const std::string& code) override {
+        if (!is_connected_socket(STDOUT_FILENO))
+            return Status::unavailable("standard output is not the loader's connection; send the payload again and keep that connection open");
         if (std::printf("NOVA pairing code for '%s': %s\n", client.c_str(), code.c_str()) < 0 || std::fflush(stdout) != 0)
             return Status::unavailable("stdout not writable");
         return ok_status();

@@ -25,8 +25,9 @@ void Params::invalid(const std::string& why) { throw RpcError(ErrorCode::Invalid
 std::optional<std::string> Params::opt_str(const char* key, std::size_t max_len) const {
     auto it = p_.find(key);
     if (it == p_.end() || it->is_null()) return std::nullopt;
-    if (!it->is_string() || it->get<std::string>().empty() || it->get<std::string>().size() > max_len)
-        invalid(std::string("params.") + key + " must be a string of 1.." + std::to_string(max_len) + " chars");
+    // §2: lengths count Unicode code points (the transport already rejected invalid UTF-8).
+    if (!it->is_string() || it->get<std::string>().empty() || nova::protocol::utf8_length(it->get<std::string>()) > max_len)
+        invalid(std::string("params.") + key + " must be a string of 1.." + std::to_string(max_len) + " code points");
     return it->get<std::string>();
 }
 
@@ -60,7 +61,7 @@ std::vector<std::string> Params::str_array(const char* key, std::size_t max_item
     if (!it->is_array() || it->size() > max_items) invalid(std::string("params.") + key + " must be an array (max " + std::to_string(max_items) + ")");
     std::vector<std::string> out;
     for (const json& e : *it) {
-        if (!e.is_string() || e.get<std::string>().empty() || e.get<std::string>().size() > max_len)
+        if (!e.is_string() || e.get<std::string>().empty() || nova::protocol::utf8_length(e.get<std::string>()) > max_len)
             invalid(std::string("params.") + key + " items must be non-empty strings");
         out.push_back(e.get<std::string>());
     }

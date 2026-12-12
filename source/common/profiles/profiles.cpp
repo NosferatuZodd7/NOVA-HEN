@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cctype>
 
+#include "nova_hen/common/bounds.hpp"
 #include "nova_hen/common/fs.hpp"
 
 using nlohmann::json;
@@ -57,7 +58,9 @@ Status ProfileManager::load() {
                                   {"telemetry", {{"poll_interval_ms", 1000}}}}}};
     (void)make_dirs(dir_);
     auto names = list_dir(dir_);
+    if (names) std::sort(names.value().begin(), names.value().end());  // which profiles fit the bound must not vary
     for (const auto& name : names ? names.value() : std::vector<std::string>{}) {
+        if (loaded.size() == kMaxProfiles) break;  // Appendix B: at most 32 profiles
         if (name.size() < 6 || name.compare(name.size() - 5, 5, ".json") != 0 || name.front() == '.') continue;
         auto text = read_file(dir_ + "/" + name);
         if (!text) continue;
@@ -66,6 +69,8 @@ Status ProfileManager::load() {
         Profile p{j.value("id", std::string()), j.value("name", std::string()), j.value("description", std::string()),
                   j.value("settings", json::object())};
         if (!valid_id(p.id) || p.id == "default" || !settings_allowed(p.settings, nullptr)) continue;
+        if (!fits_list_item({{"id", p.id}, {"name", p.name}, {"description", p.description}, {"settings", p.settings}, {"active", false}}))
+            continue;  // Appendix B: an item is at most 2 KiB
         loaded.push_back(std::move(p));
     }
     std::string active = "default";

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Transactional profile apply: snapshot, validation, rollback on hook failure.
+#include "nova_hen/common/bounds.hpp"
 #include "nova_hen/common/fs.hpp"
 #include "nova_hen/common/profiles.hpp"
 #include "nova_hen_test.hpp"
@@ -96,3 +97,22 @@ TEST(shipped_example_config_and_profiles_are_valid) {
 }
 
 NHT_MAIN()
+
+// PROTOCOL.md Appendix B: profiles.list holds at most 32 profiles of at most 2 KiB each.
+TEST(profile_list_is_bounded) {
+    nht::TempDir d;
+    ConfigStore store(d.path + "/config.json");
+    REQUIRE(store.load().is_ok());
+    const std::string dir = d.path + "/profiles";
+    REQUIRE(write_file_atomic(dir + "/a-big.json", json{{"id", "a-big"}, {"name", "big"}, {"description", std::string(3000, 'x')}}.dump()).is_ok());
+    for (int i = 0; i < 40; ++i) write_profile(dir, "p" + std::to_string(100 + i), json::object());
+    ProfileManager pm(store, dir, nullptr);
+    REQUIRE(pm.load().is_ok());
+    const auto list = pm.list();
+    CHECK_EQ(list.size(), kMaxProfiles);
+    for (const auto& p : list) {
+        CHECK(p.id != "a-big");
+        CHECK(fits_list_item({{"id", p.id}, {"name", p.name}, {"description", p.description}, {"settings", p.settings}, {"active", false}}));
+    }
+    CHECK_EQ(list.back().id, "p130");  // the default plus the first 31 by file name
+}

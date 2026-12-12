@@ -189,8 +189,8 @@ Flags on hardware:
 | Flag | Use on a console |
 |---|---|
 | `--code-stdin` | Yes. Prefer it to `--code-file`, which takes the last 6-digit number in a file and could pick up a number from a log line. |
-| `--limits` | Safe, but disruptive: an oversized frame, 30 pipelined requests, a burst past the rate limit, then wrong pairing proofs and wrong logins. The last two block pairing **and** login from the PC's address for about a minute (5 failed attempts per minute per address). Other addresses are not affected and nothing persists across a restart. Terminal A shows a few more pairing-code lines meanwhile; they need no input. Run once without it, then once with it, and wait two minutes before pairing OrbisLink from the same PC. |
-| `--revoke-self` | Omit. It needs `ADMIN_OPERATIONS`, which only a console approval prompt can grant; the console backends have none, so the scope is never granted and the check is skipped. |
+| `--limits` | Safe, but disruptive: connections until the Bridge refuses one (it must accept 8, then answer HTTP 503 with `Retry-After`), an oversized frame, 30 pipelined requests, a burst past the rate limit, then wrong pairing proofs and wrong logins. The last two block pairing **and** login from the PC's address for about a minute (5 failed attempts per minute per address). Other addresses are not affected and nothing persists across a restart. Terminal A shows a few more pairing-code lines meanwhile; they need no input. Run once without it, then once with it, and wait two minutes before pairing OrbisLink from the same PC. |
+| `--revoke-self` | Yes. At the end the tool revokes its own device, which needs no scope (PROTOCOL.md 4.2), checks that its other connection gets an id-null `UNAUTHENTICATED` before the close (`auth.revoke_notice`), and that another device's revocation is refused (`PERMISSION_DENIED`: the consoles never grant `ADMIN_OPERATIONS`). It removes the `nova-conformance` pairing from use; the entry stays in `devices.json` marked revoked. |
 | `--json` | Optional, for a report file. |
 
 Expected: exit status 0 and **0 failed**. Expected skips on a console:
@@ -198,18 +198,22 @@ Expected: exit status 0 and **0 failed**. Expected skips on a console:
 | Check | Why |
 |---|---|
 | `limits.in_flight` | Never observable from outside (same on the host). |
-| `auth.revoke_self` | No `ADMIN_OPERATIONS` on the consoles (on the host it passes with `--approve-elevated`). |
 | `capabilities.unavailable_rejected` | No capability is supported but unavailable on the consoles; if one is, the check runs and must pass. |
+| `session.expiry` | Runs only when the session lifetime is at most 15 s; NOVA's is 1 h (A12 checks it by hand). |
 
 `capabilities.unsupported_rejected`, skipped on the host, should run and pass
-on a console: games and plugins are Unsupported there. With `--limits`, the
-passed count is therefore expected to equal the host reference run of the same
-tool build ([BASELINE_BUILDS.md](BASELINE_BUILDS.md): 57 at the pinned
-`608526d`). Record any difference as a finding. Without `--limits` the
-`limits.*` checks do not run.
+on a console: games and plugins are Unsupported there. With `--limits
+--revoke-self`, the passed count is therefore expected to be one more than the
+host reference run of the same tool build ([BASELINE_BUILDS.md](BASELINE_BUILDS.md):
+77 passed, 4 skipped, so 78 passed and 3 skipped on a console). Record any
+difference as a finding. Without `--limits` the `limits.*` checks do not run
+(host: 69 passed, 3 skipped). Besides the main pairing, the tool begins a few
+pairings that it never completes (`pairing.*` checks); their code lines in
+terminal A need no input.
 
-The run leaves the device `nova-conformance` paired and some diagnostic
-reports behind; [section 7](#7-clean-up) removes them.
+Each run pairs a new `nova-conformance` device and, with `--revoke-self`,
+revokes it at the end. Revoked entries and some diagnostic reports stay behind;
+[section 7](#7-clean-up) removes them.
 
 ## 5. App checks
 
@@ -221,14 +225,16 @@ is in terminal A (section 1.2), not on the TV.
 | ID | Step | Expected |
 |---|---|---|
 | A1 | `orbislink-cli services --host 192.0.2.21` | The environment, the activator's services as they answer, and the NOVA Bridge on 7710. |
-| A2 | Pair: `orbislink-cli nova-pair --host 192.0.2.21` and type the code from terminal A, or in the app: Settings → Consoles → *Status of the console in use* → **Pair with NOVA…**. | Paired. Terminal A shows the code line; `nova.log` shows `pairing started` and `device paired`, never the code. |
+| A2 | Pair: `orbislink-cli nova-pair --host 192.0.2.21` and type the code from terminal A, or in the app: Settings → Consoles → *Status of the console in use* → **Pair with NOVA…**. | Paired. Terminal A shows the code line (only while terminal A's connection is open, A11); `nova.log` shows `pairing started` and `device paired`, never the code. |
 | A3 | Pairing errors: a wrong code; three wrong codes; waiting more than 120 s. | "Wrong code" (the pairing stays); cancelled after three; expired. Each wrong code counts towards the per-address limit. |
 | A4 | Status: `orbislink-cli nova-status --host 192.0.2.21`, and the app's **NOVA** line. | Login works. Manifest: `games.*` and `plugins.*` Unsupported; `telemetry.metrics` with NOVA's own metrics only; `events.session.started`, `events.session.ended`, `events.device.connected`, `events.device.disconnected` supported. No privileged scope (`MANAGE_PLUGINS`, `ADMIN_OPERATIONS`) is granted: the consoles have no approval prompt. |
 | A5 | Events, in terminal B: `nova-watch --host 192.0.2.21 --store nova-watch.json --pair` and type the code from terminal A (later runs: the same without `--pair`). Then log a second client in and out: `orbislink-cli nova-status --host 192.0.2.21`, or a second `nova-watch` with the same `--store` stopped with Ctrl-C. | One JSON line per event: `device.connected {device_id, client_name, client_kind}`, then `session.started {session_id, device_id}`; on close `session.ended` with the same `session_id`, then `device.disconnected`. `nova-watch.json` is created owner-only (0600) and holds the device secret: never share it. Nothing secret is printed. Stop with Ctrl-C (exit status 0). |
 | A6 | Log: watch terminal A and `logs/nova.log` during A2 and A4; keep the activator's klog viewer open. | NOVA's lines (connections, logins, pairing) appear in both, with the client's address and name (redact them). The pairing code appears only in terminal A: **never** in `nova.log` or klog. |
-| A7 | Revoke. | Revoking through the API needs `ADMIN_OPERATIONS`, never granted on a console: `auth.devices.revoke` answers `PERMISSION_DENIED` (the conformance run checks this too). On a console a pairing is removed by stopping NOVA and deleting `/data/nova/devices.json` (every pairing goes). After the restart, `nova-status` is refused (`UNAUTHENTICATED`). OrbisLink's **Forget the pairing** only drops the PC's copy. |
+| A7 | Revoke: read the conformance run's `auth.revoke_self` and `auth.revoke_other_denied` results (section 4, `--revoke-self`); the tool revokes its own device with `auth.devices.revoke`, then tries another device's id. | `auth.revoke_self` passes: the answer `{"revoked": "<device_id>"}` comes first, then that device's connection closes (1008) and its next login is refused (`UNAUTHENTICATED`). `auth.revoke_other_denied` passes: another device needs `ADMIN_OPERATIONS`, never granted on a console. OrbisLink and `nova-watch` have no revoke command; to remove their pairings, stop NOVA and delete `/data/nova/devices.json` (every pairing goes; section 7). OrbisLink's **Forget the pairing** only drops the PC's copy. |
 | A8 | Rest mode and wake: with NOVA running and a client logged in, put the console in rest mode, wait one minute, wake it (controller, or Remote Play wake from OrbisLink). | Not known yet; record what happens. Does 7710 answer after wake (A1)? Does `nova-status` log in? Is terminal A's connection still open? What does a running `nova-watch` print (its state lines show a drop, reconnecting and logging in again)? Any new lines in `nova.log`? If NOVA is gone, send it again: expect the safe-mode line (section 2) and pairings still in place. Remote Play wake never depends on NOVA. |
 | A9 | Beside the activator's services: with its FTP, installer, klog and ELF loader running, use each once (FTP listing, installer status, klog output, loader accepting the ELF in L1) while NOVA runs. | All keep working. NOVA uses only TCP 7710; OrbisLink's defaults for the others are FTP 2121, installer 12800, klog 3232 or 9081, ELF loader 9021 or 9090. NOVA never touches the activator's files. |
+| A11 | Pairing without the loader's connection: close terminal A (Ctrl-C), then pair twice from OrbisLink or `nova-watch --pair`. If the activator also offers a way to start a payload whose output reaches no PC (autoload, a loader without output), repeat with it. | No code appears anywhere; at the latest the second attempt is refused with `CAPABILITY_UNAVAILABLE` ("standard output is not the loader's connection ..."). The first may still be accepted if NOVA has not yet noticed the closed connection; it then expires unused. klog and `nova.log` never show a code ([SECURITY_THREAT_MODEL.md](SECURITY_THREAT_MODEL.md), L3). |
+| A12 | Session expiry (optional, about 65 minutes): keep a logged-in `nova-watch` running, and a second one started a few minutes later. | After one hour the first one's state lines show a drop, reconnecting and logging in again (the server sent an id-null `SESSION_EXPIRED`, then closed with 1008 `expired`); the second prints `session.ended` for the first one's old `session_id`. |
 | A10 | Port conflict: send the ELF a second time while NOVA runs. | The second copy prints `NOVA: bridge failed: cannot listen on <address>:7710: <reason>` and exits; the first keeps answering (A4). The second copy leaves the first copy's `.running` marker alone (host test `copy_that_cannot_bind_leaves_the_running_marker`); its own lines include the safe-mode line, because it found that marker. If another program holds 7710, set `"bridge": {"port": <1024-65535>}` in `config.json` and pass `--nova-port` to OrbisLink and the new port to `nova-conformance`. |
 
 ### 5.2 OrbisLinkTV
@@ -248,9 +254,10 @@ console. Nothing about one console carries over to the other.
 ## 7. Clean-up
 
 1. Stop NOVA (section 2). If NOVA stays on the console, turn LAN off (N5).
-2. Remove the test pairings, including `nova-conformance` and `nova-watch`: delete
-   `/data/nova/devices.json` while NOVA is not running, and **Forget the
-   pairing** in OrbisLink, and delete `nova-watch.json` on the PC.
+2. Remove the test pairings, including `nova-conformance` and `nova-watch`:
+   reset all pairings as in [SECURITY_THREAT_MODEL.md](SECURITY_THREAT_MODEL.md)
+   (L4: delete `/data/nova/devices.json` while NOVA is not running), **Forget
+   the pairing** in OrbisLink, and delete `nova-watch.json` on the PC.
 3. To remove NOVA completely, delete `/data/nova`. NOVA wrote nothing else.
 
 ## 8. Results template
@@ -295,6 +302,8 @@ Date:               <YYYY-MM-DD>
 | A8 rest mode and wake | | |
 | A9 activator services beside NOVA | | |
 | A10 port conflict | | |
+| A11 pairing refused without the loader's connection | | |
+| A12 session expiry (optional) | | |
 | Clean-up done | | |
 
 ## 9. Privacy when reporting

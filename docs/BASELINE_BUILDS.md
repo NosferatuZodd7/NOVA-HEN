@@ -44,17 +44,24 @@ without the SDK client or Python 3. Clang sanitizer builds were not run here bec
 runner's default compiler.
 
 NOVA-SDK's black-box conformance tool, against the simulated host Bridge
-(NOVA-SDK at the pinned commit `608526d`, see `NOVA_SDK_COMMIT` in `CMakeLists.txt`):
+(NOVA-SDK v1 freeze candidate 2, `4b8f636`, the commit `NOVA_SDK_COMMIT` in
+`CMakeLists.txt` pins):
 
 ```sh
 python3 ../nova-sdk/conformance/run_with_bridge.py --conformance /path/to/nova-conformance \
-  -- --limits --revoke-self -- build/nova-bridge-host --port 0 --approve-elevated
+  -- --limits --revoke-self -- build/nova-bridge-host --port 0
 ```
 
-Result: 57 passed, 0 failed, 3 skipped. Skipped: `capabilities.unsupported_rejected`
-and `capabilities.unavailable_rejected` (the default fixture has no protocol
-capability in those states; `test_bridge` covers both with its own fixtures),
-and `limits.in_flight` (not observable black-box).
+No `--approve-elevated`: like the consoles, the host Bridge then grants no
+privileged scope, and `--revoke-self` needs none. Result: 77 passed, 0 failed,
+4 skipped (without `--limits`: 69 passed, 3 skipped). Skipped:
+`capabilities.unsupported_rejected` and `capabilities.unavailable_rejected`
+(the default fixture has no protocol capability in those states; `test_bridge`
+covers both with its own fixtures), `limits.in_flight` (not observable
+black-box) and `session.expiry` (it runs only with a session lifetime of at
+most 15 s; the Runtime's is 1 h). Add `--session-ttl-ms 5000` (a host-only test
+flag, not in the console builds) after `--port 0` to run it too. Result then: 78 passed, 0 failed, 3 skipped
+(without `--limits`: 70 passed, 2 skipped).
 
 ## Console payloads (cross-build only)
 

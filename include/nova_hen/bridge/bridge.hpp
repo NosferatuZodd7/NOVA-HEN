@@ -30,6 +30,10 @@
 namespace nova::hen::bridge {
 
 inline constexpr const char* kBridgeVersion = "0.1.0";
+inline constexpr std::int64_t kPreLoginIdleMs = 30'000;  // PROTOCOL.md 1: pre-login idle timeout
+
+// PROTOCOL.md 7: a job's `result` is shown only to sessions holding the scope of the method that started it.
+bool may_see_job_result(const std::string& kind, ScopeSet scopes);
 
 class IConnection {
 public:
@@ -74,6 +78,9 @@ public:
     std::uint64_t open(std::shared_ptr<IConnection> conn);  // sends the hello event
     void on_text(std::uint64_t conn_id, const std::string& text);
     void on_close(std::uint64_t conn_id);
+    // Called by the transport about twice a second per connection, on that connection's thread:
+    // ends an expired session (§4.3) and closes a connection idle for 30 s before login (§1).
+    void tick(std::uint64_t conn_id);
     void close_all(std::uint16_t code, const std::string& reason);
 
     int connection_count() const;
@@ -91,13 +98,15 @@ private:
     nlohmann::json update_subscriptions(std::uint64_t conn_id, const std::vector<std::string>& patterns, bool add);
     nlohmann::json sessions_json(std::uint64_t only_conn) const;  // 0 = all
     void deliver(const BusEvent& ev);
-    void close_device(const std::string& device_id);  // closes its sessions with 1008
+    void close_device(const std::string& device_id);  // id-null UNAUTHENTICATED, then 1008 "revoked"
+    void end_expired(Session& s, const std::optional<std::string>& request_id);  // §4.3, without s.mu held
     void add_notification(const std::string& level, const std::string& title, const std::string& message);
 
     BridgeDeps d_;
     AuthManager auth_;
     CapabilityRegistry caps_;
     EventBroker broker_;
+    std::mutex deliver_mu_;  // numbering and sending of one event are atomic, so every connection sees seq increase
     FailedLoginLimiter login_limiter_;
     RpcDispatcher rpc_;
     std::int64_t started_mono_;

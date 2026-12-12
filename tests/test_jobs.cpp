@@ -4,6 +4,7 @@
 #include <chrono>
 #include <thread>
 
+#include "nova_hen/common/bounds.hpp"
 #include "nova_hen/common/fs.hpp"
 #include "nova_hen/common/jobs.hpp"
 #include "nova_hen_test.hpp"
@@ -124,3 +125,43 @@ TEST(persistence_requeues_recoverable_and_fails_others) {
 }
 
 NHT_MAIN()
+
+// PROTOCOL.md Appendix B: at most 100 jobs kept, the oldest finished one dropped first; items within 2 KiB.
+TEST(job_history_is_bounded) {
+    EventBus bus;
+    ManualClock clock;
+    JobManager jm(bus, clock, "");
+    std::atomic<bool> release{false};
+    jm.register_kind("quick", [](JobContext&) { return Outcome<json>::ok(json::object()); });
+    jm.register_kind("loud", [](JobContext&) {
+        return Outcome<json>::backend_error(std::string(5000, '\x01') + std::string(5000, '"'));
+    });
+    jm.register_kind("hold", [&release](JobContext& c) {
+        while (!release && !c.cancelled()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return Outcome<json>::ok(json::object());
+    });
+    jm.start();
+    std::string first, last;
+    for (std::size_t i = 0; i < kMaxJobs + 20; ++i) {
+        auto j = jm.submit("quick", json::object());
+        REQUIRE(j.is_ok());
+        if (i == 0) first = j.value().job_id;
+        last = j.value().job_id;
+        REQUIRE(jm.wait(last, 2000).has_value());
+    }
+    CHECK_EQ(jm.list().size(), kMaxJobs);
+    CHECK(!jm.get(first).has_value());
+    CHECK(jm.get(last).has_value());
+
+    auto loud = jm.submit("loud", json::object());
+    REQUIRE(loud.is_ok());
+    auto failed = jm.wait(loud.value().job_id, 2000);
+    REQUIRE(failed.has_value());
+    CHECK(fits_list_item(job_to_json(*failed)));
+
+    for (std::size_t i = 0; i < kMaxJobs; ++i) REQUIRE(jm.submit("hold", json::object()).is_ok());
+    CHECK_EQ(jm.list().size(), kMaxJobs);
+    CHECK(jm.submit("hold", json::object()).code() == OutcomeCode::Unavailable);  // all kept jobs unfinished
+    release = true;
+    jm.stop();
+}

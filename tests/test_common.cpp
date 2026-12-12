@@ -55,14 +55,19 @@ TEST(config_defaults_are_safe) {
 
 TEST(config_invalid_values_fall_back) {
     auto p = parse_config({{"schema_version", 2},
-                           {"bridge", {{"port", 80}, {"lan_enabled", "yes"}, {"lan_bind_address", "not-an-ip"}}},
+                           {"bridge", {{"port", 80}, {"lan_enabled", "yes"}, {"lan_bind_address", "not-an-ip"},
+                                       {"max_connections", 4}}},  // PROTOCOL.md 1: at least 8
                            {"security", {{"session_ttl_s", 999999}}},
                            {"mystery", 1}});
     CHECK_EQ(p.config.bridge.port, 7710);
     CHECK(!p.config.bridge.lan_enabled);
     CHECK_EQ(p.config.bridge.lan_bind_address, "0.0.0.0");
+    CHECK_EQ(p.config.bridge.max_connections, 8);
     CHECK_EQ(p.config.security.session_ttl_s, 3600);
-    CHECK(p.warnings.size() >= 5);
+    CHECK(p.warnings.size() >= 6);
+    // PROTOCOL.md 1: the connection limit is 8..64.
+    CHECK_EQ(parse_config({{"schema_version", 2}, {"bridge", {{"max_connections", 64}}}}).config.bridge.max_connections, 64);
+    CHECK_EQ(parse_config({{"schema_version", 2}, {"bridge", {{"max_connections", 65}}}}).config.bridge.max_connections, 8);
 }
 
 TEST(config_migrates_v1) {

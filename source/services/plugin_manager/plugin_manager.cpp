@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "nova_hen/services/plugin_manager.hpp"
 
+#include "nova_hen/common/bounds.hpp"
 #include "nova_hen/common/fs.hpp"
 
 using nlohmann::json;
@@ -46,7 +47,16 @@ Status PluginManager::refresh(bool autoload) {
     std::vector<BusEvent> events;
     {
         std::lock_guard<std::mutex> lk(mu_);
+        std::size_t listed = 0;
         for (const auto& d : found.value()) {
+            // Appendix B: plugins.list holds at most kMaxPlugins items of at most kMaxListItemBytes each.
+            PluginRecord probe;
+            probe.descriptor = d;
+            probe.enabled = false;
+            json item = to_json(probe);
+            item["loaded"] = false;
+            if (listed == kMaxPlugins || !fits_list_item(item)) continue;
+            ++listed;
             PluginRecord& r = plugins_[d.id];
             r.descriptor = d;
             if (!autoload) {
@@ -89,7 +99,8 @@ std::vector<PluginRecord> PluginManager::list() const {
     std::lock_guard<std::mutex> lk(mu_);
     std::vector<PluginRecord> out;
     for (auto& [id, r] : plugins_)
-        if (!r.descriptor.version.empty() || !r.descriptor.name.empty()) out.push_back(r);  // discovered only
+        if ((!r.descriptor.version.empty() || !r.descriptor.name.empty()) && out.size() < kMaxPlugins)
+            out.push_back(r);  // discovered only; a plugin removed since an earlier refresh stays listed
     return out;
 }
 

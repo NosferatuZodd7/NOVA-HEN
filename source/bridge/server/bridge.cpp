@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "nova_hen/bridge/bridge.hpp"
+#include "nova_hen/common/bounds.hpp"
 
 #include <algorithm>
 
 #include <nova/protocol/auth.hpp>
+#include <nova/protocol/envelope.hpp>
 #include <nova/protocol/methods.hpp>
 #include <nova/protocol/version.hpp>
 #include <nova/protocol/websocket.hpp>
@@ -38,6 +40,7 @@ struct Bridge::Session {
     P::Digest256 key{};
     std::uint64_t last_seq = 0;
     std::int64_t expires_mono = 0;
+    std::int64_t idle_from = 0;  // before login: start of the 30 s idle period (§1)
     std::vector<std::string> subs;
     TokenBucket bucket;
 };
@@ -74,9 +77,46 @@ void Bridge::close_device(const std::string& device_id) {
         std::lock_guard<std::mutex> lk(s->mu);
         if (s->authenticated && s->device_id == device_id) {
             s->authenticated = false;
-            s->conn->close(P::ws::close_code::PolicyViolation, "device revoked");
+            // §4.2: an unsolicited id-null UNAUTHENTICATED, then the close.
+            send(*s, P::Response::failure(std::nullopt, ErrorInfo::make(ErrorCode::Unauthenticated, "device revoked")));
+            s->conn->close(P::ws::close_code::PolicyViolation, "revoked");
         }
     }
+}
+
+bool may_see_job_result(const std::string& kind, ScopeSet scopes) {
+    // Job kinds are named after the method that starts them, except the diagnostics report.
+    const P::MethodInfo* m = P::find_method(kind == "diagnostics.report" ? "diagnostics.getReport" : kind);
+    return m && (!m->scope || scopes.has(*m->scope));
+}
+
+void Bridge::end_expired(Session& s, const std::optional<std::string>& request_id) {
+    send(s, P::Response::failure(request_id, ErrorInfo::make(ErrorCode::SessionExpired,
+                                                             "session expired: log in again on a new connection")));
+    d_.bus.publish(BusEvent{"session.ended", {{"session_id", "c" + std::to_string(s.id)}, {"device_id", s.device_id}}});
+    s.conn->close(P::ws::close_code::PolicyViolation, "expired");
+}
+
+void Bridge::tick(std::uint64_t conn_id) {
+    auto s = find(conn_id);
+    if (!s) return;
+    const std::int64_t now = d_.clock.mono_ms();
+    std::unique_lock<std::mutex> lk(s->mu);
+    if (s->closed || s->expired) return;
+    if (s->authenticated) {
+        if (now < s->expires_mono) return;
+        s->authenticated = false;
+        s->expired = true;
+        lk.unlock();
+        return end_expired(*s, std::nullopt);  // unsolicited: id null
+    }
+    if (auth_.pairing_pending_on(conn_id)) {
+        s->idle_from = now;  // the 30 s start again when the pairing ends
+        return;
+    }
+    if (now - s->idle_from < kPreLoginIdleMs) return;
+    lk.unlock();
+    s->conn->close(P::ws::close_code::PolicyViolation, "idle");
 }
 
 Status Bridge::init() { return auth_.load(); }
@@ -102,18 +142,22 @@ std::uint64_t Bridge::open(std::shared_ptr<IConnection> conn) {
         rng_ok_ = false;
         s->server_nonce.assign(32, '0');  // keeps the hello well-formed; never used, auth is refused
     }
+    s->idle_from = d_.clock.mono_ms();
     {
         std::lock_guard<std::mutex> lk(mu_);
         s->id = next_conn_++;
         sessions_[s->id] = s;
     }
     auto hen = d_.platform.hen->info();
-    P::Event hello = broker_.make(BusEvent{"hello",
-                                           {{"server_nonce", s->server_nonce},
-                                            {"bridge_version", kBridgeVersion},
-                                            {"protocol_versions", {std::string(P::kProtocolVersion)}},
-                                            {"provider", hen ? hen.value().id : "unknown"}}});
-    s->conn->send_text(P::encode(hello));
+    {
+        std::lock_guard<std::mutex> dl(deliver_mu_);
+        P::Event hello = broker_.make(BusEvent{"hello",
+                                               {{"server_nonce", s->server_nonce},
+                                                {"bridge_version", kBridgeVersion},
+                                                {"protocol_versions", {std::string(P::kProtocolVersion)}},
+                                                {"provider", hen ? hen.value().id : "unknown"}}});
+        s->conn->send_text(P::encode(hello));
+    }
     d_.log.log(LogLevel::Info, "bridge", "connection opened from " + s->remote, "c" + std::to_string(s->id));
     return s->id;
 }
@@ -154,7 +198,18 @@ void Bridge::close_all(std::uint16_t code, const std::string& reason) {
 void Bridge::send(Session& s, const P::Response& r) { s.conn->send_text(P::encode(r)); }
 
 void Bridge::deliver(const BusEvent& ev) {
-    const std::string text = P::encode(broker_.make(ev));
+    // Publishers run on several threads; without this a later seq could be sent first.
+    std::lock_guard<std::mutex> dl(deliver_mu_);
+    P::Event e = broker_.make(ev);
+    const std::string text = P::encode(e);
+    // §8: job.* without `result` for a subscriber that lacks the starting method's scope.
+    std::string without_result;
+    std::string job_kind;
+    if (ev.name.rfind("job.", 0) == 0 && e.payload.is_object() && e.payload.contains("result")) {
+        job_kind = e.payload.value("kind", "");
+        e.payload.erase("result");
+        without_result = P::encode(e);
+    }
     std::vector<std::shared_ptr<Session>> all;
     {
         std::lock_guard<std::mutex> lk(mu_);
@@ -163,19 +218,23 @@ void Bridge::deliver(const BusEvent& ev) {
     const std::int64_t now = d_.clock.mono_ms();
     for (auto& s : all) {
         bool match = false;
+        bool full = true;
         {
             std::lock_guard<std::mutex> lk(s->mu);
             if (!s->authenticated || now >= s->expires_mono || !s->scopes.has(Scope::ReadSystem)) continue;
             for (auto& p : s->subs) match = match || event_matches(p, ev.name);
+            full = without_result.empty() || may_see_job_result(job_kind, s->scopes);
         }
-        if (match) s->conn->send_text(text);
+        if (match) s->conn->send_text(full ? text : without_result);
     }
 }
 
 void Bridge::add_notification(const std::string& level, const std::string& title, const std::string& message) {
     std::lock_guard<std::mutex> lk(notes_mu_);
-    notes_.push_back({"n-" + std::to_string(next_note_++), d_.clock.wall_ms(), level, title, message, false});
-    if (notes_.size() > 100) notes_.erase(notes_.begin());
+    // Appendix B: at most kMaxNotifications (oldest dropped first), each item within kMaxListItemBytes.
+    notes_.push_back({"n-" + std::to_string(next_note_++), d_.clock.wall_ms(), level,
+                      clip_utf8(P::display_safe(title), 128), clip_utf8(P::display_safe(message), 640), false});
+    if (notes_.size() > kMaxNotifications) notes_.erase(notes_.begin());
 }
 
 std::vector<Notification> Bridge::notifications() const {
@@ -188,12 +247,12 @@ json Bridge::update_subscriptions(std::uint64_t conn_id, const std::vector<std::
     if (!s) throw RpcError(ErrorCode::Internal, "session gone");
     std::lock_guard<std::mutex> lk(s->mu);
     if (add) {
+        auto next = s->subs;
         for (auto& p : patterns)
-            if (std::find(s->subs.begin(), s->subs.end(), p) == s->subs.end()) s->subs.push_back(p);
-        if (s->subs.size() > 64) {
-            s->subs.resize(64);
-            throw RpcError(ErrorCode::InvalidRequest, "at most 64 subscriptions per connection");
-        }
+            if (std::find(next.begin(), next.end(), p) == next.end()) next.push_back(p);
+        // §8: over the limit the request fails and the set stays as it was.
+        if (next.size() > 64) throw RpcError(ErrorCode::InvalidRequest, "at most 64 subscription patterns per connection");
+        s->subs = std::move(next);
     } else if (patterns.empty()) {
         s->subs.clear();
     } else {
@@ -233,11 +292,14 @@ P::Response Bridge::handle_auth(Session& s, const P::Request& req) {
             std::string name = p.str("client_name", 64);
             auto kind = P::client_kind_from_string(p.str("client_kind", 16));
             if (!kind) Params::invalid("params.client_kind must be tv or desktop");
-            auto scopes = ScopeSet::from_strings(p.str_array("requested_scopes", P::kScopeCount, 32, false));
-            if (!scopes) Params::invalid("params.requested_scopes contains an unknown scope");
+            // §4.1: absent/empty requests the default grant; unknown names (a newer minor) are ignored.
+            auto names = p.str_array("requested_scopes", 32, 32, false);
+            ScopeSet scopes = names.empty() ? P::default_scopes(*kind) : ScopeSet();
+            for (auto& n : names)
+                if (auto sc = P::scope_from_string(n)) scopes.add(*sc);
             std::string nonce = p.str("client_nonce", 64);
             if (!P::is_lower_hex(nonce, 32)) Params::invalid("params.client_nonce must be 32 lowercase hex chars");
-            auto r = auth_.pair_begin(s.id, name, *kind, *scopes, nonce);
+            auto r = auth_.pair_begin(s.id, name, *kind, scopes, nonce);
             if (!r) return P::Response::failure(req.id, r.error);
             return P::Response::success(req.id, {{"pairing_id", r.value->pairing_id}, {"expires_in_ms", r.value->expires_in_ms}});
         }
@@ -307,15 +369,17 @@ void Bridge::on_text(std::uint64_t conn_id, const std::string& text) {
     }
     auto decoded = P::decode_request(text);
     const std::optional<std::string> rid = decoded.id;
-    if (s->in_flight.load() > static_cast<int>(P::kMaxInFlight))
-        return send(*s, P::Response::failure(rid, ErrorInfo::make(ErrorCode::RateLimited, "more than 64 requests in flight",
-                                                                   {{"retry_after_ms", 100}})));
     std::unique_lock<std::mutex> lk(s->mu);
     if (s->closed) return;
-    if (s->expired) {  // §4.3: the message after SESSION_EXPIRED ends the connection
+    if (s->expired) {  // §3.1: nothing is answered after SESSION_EXPIRED (the close is already under way)
         lk.unlock();
-        s->conn->close(P::ws::close_code::PolicyViolation, "session expired");
+        s->conn->close(P::ws::close_code::PolicyViolation, "expired");
         return;
+    }
+    if (s->in_flight.load() > static_cast<int>(P::kMaxInFlight)) {
+        lk.unlock();
+        return send(*s, P::Response::failure(rid, ErrorInfo::make(ErrorCode::RateLimited, "more than 64 requests in flight",
+                                                                   {{"retry_after_ms", 100}})));
     }
     const std::int64_t now = d_.clock.mono_ms();
     if (std::int64_t wait = s->bucket.take(now)) {
@@ -328,30 +392,28 @@ void Bridge::on_text(std::uint64_t conn_id, const std::string& text) {
         return send(*s, P::Response::failure(rid, decoded.error));
     }
     const P::Request& req = *decoded.value;
-    auto fail_close = [&](ErrorCode code, const std::string& msg) {
+    auto fail_close = [&](ErrorCode code, const std::string& msg, const char* reason) {
         s->authenticated = false;
         lk.unlock();
         send(*s, P::Response::failure(req.id, ErrorInfo::make(code, msg)));
-        s->conn->close(P::ws::close_code::PolicyViolation, msg);
+        s->conn->close(P::ws::close_code::PolicyViolation, reason);  // §1: replay | revoked
     };
 
     if (s->authenticated) {
         if (!req.seq || !req.mac || *req.seq <= s->last_seq || !P::verify_mac(s->key, text, *req.mac)) {
             d_.log.log(LogLevel::Warn, "bridge", "replay or bad mac; closing", cid);
-            return fail_close(ErrorCode::ReplayDetected, "seq not increasing or bad mac");
+            return fail_close(ErrorCode::ReplayDetected, "seq not increasing or bad mac", "replay");
         }
         s->last_seq = *req.seq;
-        // Only a correctly signed request learns that the session expired; it is not executed.
+        // A signed request read after the lifetime, before tick() ended the session, is not executed.
         // No re-login here: it would reuse this connection's server_nonce, hence the session key.
         if (now >= s->expires_mono) {
             s->authenticated = false;
             s->expired = true;
             lk.unlock();
-            d_.bus.publish(BusEvent{"session.ended", {{"session_id", cid}, {"device_id", s->device_id}}});
-            return send(*s, P::Response::failure(req.id, ErrorInfo::make(ErrorCode::SessionExpired,
-                                                                         "session expired: reconnect and log in again")));
+            return end_expired(*s, req.id);
         }
-        if (!auth_.is_active(s->device_id)) return fail_close(ErrorCode::Unauthenticated, "device revoked");
+        if (!auth_.is_active(s->device_id)) return fail_close(ErrorCode::Unauthenticated, "device revoked", "revoked");
     }
     const P::MethodInfo* m = P::find_method(req.method);
     if (!m || (!rpc_.has(req.method) && req.method.rfind("auth.", 0) != 0)) {
@@ -372,23 +434,28 @@ void Bridge::on_text(std::uint64_t conn_id, const std::string& text) {
         }
         return send(*s, r);
     }
-    if (s->authenticated && m->scope && !s->scopes.has(*m->scope)) {
-        lk.unlock();
-        return send(*s, P::Response::failure(req.id, ErrorInfo::make(ErrorCode::PermissionDenied,
-                                                                     "requires scope " + std::string(P::to_string(*m->scope)))));
-    }
+    // §3.1 order: capability unsupported, then scope, then capability unavailable.
+    std::optional<P::Capability> cap;
     if (!m->capability.empty()) {
-        auto cap = caps_.find(std::string(m->capability));
+        cap = caps_.find(std::string(m->capability));
         if (!cap || !cap->supported) {
             lk.unlock();
             return send(*s, P::Response::failure(req.id, ErrorInfo::make(ErrorCode::CapabilityUnsupported,
                                                                          "capability " + std::string(m->capability) + " is not supported by the provider")));
         }
-        if (!cap->available) {
-            lk.unlock();
-            return send(*s, P::Response::failure(req.id, ErrorInfo::make(ErrorCode::CapabilityUnavailable,
-                                                                         "capability " + std::string(m->capability) + " is unavailable")));
-        }
+    }
+    // §4.2: a session may revoke its own device without ADMIN_OPERATIONS.
+    const bool own_revoke = req.method == "auth.devices.revoke" && req.params.is_object() &&
+                            req.params.value("device_id", json()) == s->device_id;
+    if (s->authenticated && m->scope && !s->scopes.has(*m->scope) && !own_revoke) {
+        lk.unlock();
+        return send(*s, P::Response::failure(req.id, ErrorInfo::make(ErrorCode::PermissionDenied,
+                                                                     "requires scope " + std::string(P::to_string(*m->scope)))));
+    }
+    if (cap && !cap->available) {
+        lk.unlock();
+        return send(*s, P::Response::failure(req.id, ErrorInfo::make(ErrorCode::CapabilityUnavailable,
+                                                                     "capability " + std::string(m->capability) + " is unavailable")));
     }
     RpcContext ctx;
     ctx.conn_id = conn_id;

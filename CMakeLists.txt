@@ -9,7 +9,7 @@ set(NOVA_HEN_PLATFORM "host" CACHE STRING "Platform backend: host | ps4 | ps5")
 set_property(CACHE NOVA_HEN_PLATFORM PROPERTY STRINGS host ps4 ps5)
 set(NOVA_SDK_DIR "${CMAKE_SOURCE_DIR}/../nova-sdk" CACHE PATH "nova-sdk checkout (provides nova::protocol)")
 # NOVA-SDK commit this tree is tested against; keep NOVA_SDK_REF in .github/workflows/ci.yml equal.
-set(NOVA_SDK_COMMIT "608526daa9376204b559a0aade52294fc8539c94")  # fetched when NOVA_SDK_DIR is absent
+set(NOVA_SDK_COMMIT "4b8f636194b45e65e2df03b8d5000030de3e35b9")  # fetched when NOVA_SDK_DIR is absent
 option(NOVA_HEN_BUILD_TESTS "Build NOVA-HEN tests (host only)" ON)
 option(NOVA_HEN_SDK_CLIENT "Also build nova::client from nova-sdk for the integration test" ON)
 option(NOVA_HEN_WERROR "Treat warnings as errors" OFF)
@@ -86,6 +86,8 @@ target_link_libraries(nova_hen_core PUBLIC nova::protocol Threads::Threads)
 nova_hen_warnings(nova_hen_core)
 
 if(NOVA_HEN_PLATFORM STREQUAL "host")
+  # Test hooks such as nova-bridge-host --session-ttl-ms; never defined for the console ELFs.
+  target_compile_definitions(nova_hen_core PUBLIC NOVA_HEN_HOST_ONLY=1)
   add_library(nova_hen_platform_host STATIC source/platform/host/host_platform.cpp)
   target_link_libraries(nova_hen_platform_host PUBLIC nova_hen_core)
   nova_hen_warnings(nova_hen_platform_host)

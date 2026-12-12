@@ -119,7 +119,8 @@ void BridgeServer::accept_loop() {
         char ip[INET_ADDRSTRLEN] = "?";
         inet_ntop(AF_INET, &peer.sin_addr, ip, sizeof ip);
         if (active_.load() >= opts_.max_connections) {
-            (void)send_all(fd, ws::make_http_error(503, "too many connections"));
+            auto resp = ws::make_http_error(503, "too many connections");  // PROTOCOL.md 1: with Retry-After (s)
+            (void)send_all(fd, resp.insert(resp.find("\r\n") + 2, "Retry-After: 1\r\n"));
             ::close(fd);
             log_.log(LogLevel::Warn, "transport", std::string("rejected connection from ") + ip + ": limit reached");
             continue;
@@ -184,6 +185,10 @@ void BridgeServer::serve(std::shared_ptr<Conn> c) {
         (void)send_all(c->fd, ws::make_http_error(404, "unknown path"));
         return;
     }
+    if (up.headers.count("origin")) {  // PROTOCOL.md 1: no browser clients in v1; browsers always send Origin
+        (void)send_all(c->fd, ws::make_http_error(403, "Forbidden"));
+        return;
+    }
     if (!send_all(c->fd, ws::make_upgrade_response(up.key))) return;
 
     // 2. Frames.
@@ -221,6 +226,7 @@ void BridgeServer::serve(std::shared_ptr<Conn> c) {
             c->close(ws::close_code::GoingAway, "server shutting down");
             break;
         }
+        bridge_.tick(id);  // session expiry and pre-login idle timeout
         if (pr <= 0) continue;
         ssize_t n = ::recv(c->fd, tmp, sizeof tmp, 0);
         if (n <= 0) break;

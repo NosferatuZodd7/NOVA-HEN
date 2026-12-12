@@ -20,7 +20,7 @@ void on_signal(int) { g_stop = true; }
 void usage() {
     std::puts(
         "usage: nova-bridge-host [--port N] [--data-dir DIR] [--lan] [--fixtures FILE]\n"
-        "                        [--approve-elevated] [--verbose]\n"
+        "                        [--approve-elevated] [--session-ttl-ms N] [--verbose]\n"
         "  --port N            TCP port (default from config, 7710; 0 = ephemeral)\n"
         "  --data-dir DIR      NOVA data directory (default ./nova-data)\n"
         "  --lan               listen on the LAN address from config instead of 127.0.0.1\n"
@@ -28,6 +28,7 @@ void usage() {
         "  --fixtures FILE     host platform fixture (JSON); default: built-in minimal fixture\n"
         "  --approve-elevated  simulate console approval of MANAGE_PLUGINS/ADMIN_OPERATIONS\n"
         "                      during pairing (development only; default: deny)\n"
+        "  --session-ttl-ms N  session lifetime in ms (tests only, e.g. conformance session.expiry)\n"
         "  --verbose           echo logs to stderr\n"
         "The pairing code is printed to stdout. Everything platform-side is simulated.");
 }
@@ -39,6 +40,7 @@ int main(int argc, char** argv) {
     ro.data_dir = "nova-data";
     host::HostOptions ho;
     bool approve = false;
+    long long session_ttl_ms = 0;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         auto next = [&]() -> std::string {
@@ -65,6 +67,14 @@ int main(int argc, char** argv) {
             ho.fixture_path = next();
         } else if (a == "--approve-elevated") {
             approve = true;
+        } else if (a == "--session-ttl-ms") {
+            const std::string v = next();
+            char* end = nullptr;
+            session_ttl_ms = std::strtoll(v.c_str(), &end, 10);
+            if (v.empty() || *end || session_ttl_ms < 1000 || session_ttl_ms > 86'400'000) {
+                std::fprintf(stderr, "invalid session lifetime %s (1000..86400000 ms)\n", v.c_str());
+                return 2;
+            }
         } else if (a == "--verbose") {
             ro.echo_logs = true;
         } else if (a == "--help" || a == "-h") {
@@ -96,6 +106,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "runtime: %s\n", rt.message().c_str());
         return 1;
     }
+    if (session_ttl_ms) rt.value()->bridge().auth().set_session_ttl_ms(session_ttl_ms);
     Status s = rt.value()->start_server();
     if (!s) {
         std::fprintf(stderr, "bridge: %s\n", s.message().c_str());

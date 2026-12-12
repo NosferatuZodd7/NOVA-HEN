@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Plugin health/quarantine, update staging, recovery, telemetry, storage,
 // game context and host-platform outcomes.
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
 #include <filesystem>
 
 #include <nova/protocol/crypto.hpp>
 
+#include "nova_hen/common/bounds.hpp"
 #include "nova_hen/common/fs.hpp"
 #include "nova_hen/services/game_context.hpp"
 #include "nova_hen/services/plugin_manager.hpp"
@@ -60,6 +65,27 @@ TEST(plugin_quarantine_after_repeated_failures) {
     CHECK(pm2.set_enabled("sim.broken", true).is_ok());
     CHECK(!pm2.get("sim.broken").value().quarantined);
     CHECK(!pm2.set_enabled("nope", true).is_ok());
+}
+
+// PROTOCOL.md Appendix B: plugins.list holds at most 64 plugins of at most 2 KiB each.
+TEST(plugin_list_is_bounded) {
+    struct ManyPlugins : IPluginProvider {
+        ProviderSupport support() const override { return {true, true, {}}; }
+        Outcome<std::vector<PluginDescriptor>> discover() const override {
+            std::vector<PluginDescriptor> v{{"huge", std::string(3000, 'n'), "1.0", "1"}};
+            for (int i = 0; i < 70; ++i) v.push_back({"p" + std::to_string(i), "plugin", "1.0", "1"});
+            return Outcome<std::vector<PluginDescriptor>>::ok(v);
+        }
+        Status load(const std::string&) override { return ok_status(); }
+    } provider;
+    nht::TempDir d;
+    EventBus bus;
+    PluginManager pm(provider, bus, d.path + "/plugins.json", 3);
+    REQUIRE(pm.refresh(true).is_ok());
+    const auto list = pm.list();
+    CHECK_EQ(list.size(), kMaxPlugins);
+    CHECK(!pm.get("huge").is_ok());
+    for (const auto& r : list) CHECK(fits_list_item(PluginManager::to_json(r)));
 }
 
 TEST(update_stage_verify_and_keep_previous) {
@@ -240,3 +266,18 @@ TEST(host_outcomes_are_typed_never_fake) {
 }
 
 NHT_MAIN()
+
+TEST(pairing_code_channel_must_be_a_connected_socket) {
+    int sv[2];
+    REQUIRE(::socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    CHECK(is_connected_socket(sv[0]));  // like a loader's TCP connection
+    int lone = ::socket(AF_INET, SOCK_STREAM, 0);
+    CHECK(!is_connected_socket(lone));  // never connected
+    int p[2];
+    REQUIRE(::pipe(p) == 0);
+    CHECK(!is_connected_socket(p[1]));
+    int devnull = ::open("/dev/null", O_WRONLY);  // a character device, as klog or /dev/console
+    CHECK(!is_connected_socket(devnull));
+    CHECK(!is_connected_socket(-1));
+    for (int fd : {sv[0], sv[1], lone, p[0], p[1], devnull}) ::close(fd);
+}

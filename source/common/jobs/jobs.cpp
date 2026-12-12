@@ -3,10 +3,13 @@
 
 #include <algorithm>
 #include <chrono>
+#include <tuple>
 
 #include <nova/protocol/crypto.hpp>
+#include <nova/protocol/envelope.hpp>
 #include <nova/protocol/types.hpp>
 
+#include "nova_hen/common/bounds.hpp"
 #include "nova_hen/common/fs.hpp"
 
 using nlohmann::json;
@@ -15,7 +18,6 @@ namespace nova::hen {
 
 namespace {
 constexpr std::int64_t kIdempotencyWindowMs = 10 * 60 * 1000;
-constexpr std::size_t kMaxFinishedJobs = 200;
 
 std::optional<JobState> parse_state(const std::string& s) {
     for (JobState st : {JobState::Queued, JobState::Running, JobState::Completed, JobState::Failed, JobState::Cancelled})
@@ -98,6 +100,19 @@ Outcome<Job> JobManager::submit(const std::string& kind, json params, const std:
             for (auto& [id, j] : jobs_)
                 if (j.kind == kind && j.idempotency_key == idempotency_key && now - j.idempotency_ms < kIdempotencyWindowMs)
                     return Outcome<Job>::ok(j);
+        }
+        // Appendix B: keep at most kMaxJobs, dropping the oldest finished job first.
+        if (jobs_.size() >= kMaxJobs) {
+            // Oldest by creation; ids carry a counter, so a shorter id is older at equal times.
+            auto older = [](const Job& a, const Job& b) {
+                return std::make_tuple(a.created_ms, a.job_id.size(), a.job_id) < std::make_tuple(b.created_ms, b.job_id.size(), b.job_id);
+            };
+            auto oldest = jobs_.end();
+            for (auto it = jobs_.begin(); it != jobs_.end(); ++it)
+                if (it->second.finished() && (oldest == jobs_.end() || older(it->second, oldest->second))) oldest = it;
+            if (oldest == jobs_.end()) return Outcome<Job>::unavailable("job queue full: " + std::to_string(kMaxJobs) + " unfinished jobs");
+            cancel_flags_.erase(oldest->first);
+            jobs_.erase(oldest);
         }
         Job j;
         j.job_id = "job-" + std::to_string(++counter_) + "-" + nova::protocol::random_hex(4);
@@ -231,19 +246,9 @@ void JobManager::worker() {
                                               "PERMISSION_DENIED", "BACKEND_ERROR"};
                 j.state = JobState::Failed;
                 j.phase = "failed";
-                j.error = JobError{codes[static_cast<int>(r.code())], r.message()};
+                // Appendix B: a job item stays within kMaxListItemBytes.
+                j.error = JobError{codes[static_cast<int>(r.code())], clip_utf8(nova::protocol::display_safe(r.message()), 384)};
                 event = "job.failed";
-            }
-            // Bound memory: drop the oldest finished jobs.
-            std::vector<std::pair<std::int64_t, std::string>> finished;
-            for (auto& [jid, job] : jobs_)
-                if (job.finished()) finished.push_back({job.updated_ms, jid});
-            if (finished.size() > kMaxFinishedJobs) {
-                std::sort(finished.begin(), finished.end());
-                for (std::size_t i = 0; i < finished.size() - kMaxFinishedJobs; ++i) {
-                    jobs_.erase(finished[i].second);
-                    cancel_flags_.erase(finished[i].second);
-                }
             }
             persist_locked();
             done = j;

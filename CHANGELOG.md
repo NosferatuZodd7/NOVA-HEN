@@ -5,6 +5,65 @@ protocol version.
 
 ## Unreleased
 
+- Aligned with the NOVA-SDK v1 freeze candidate 2 (pin moved to `4b8f636`;
+  PROTOCOL.md, Appendix B now normative):
+  - an upgrade request with an `Origin` header is refused with HTTP 403; past
+    the connection limit the 503 carries `Retry-After: 1`; `bridge.max_connections`
+    is now 8..64;
+  - a connection that has not logged in within 30 s is closed (1008 `idle`),
+    except while a pairing it began is pending;
+  - session expiry is announced: at the end of the lifetime the connection gets
+    an id-null `SESSION_EXPIRED`, `session.ended` is published and the connection
+    closes (1008 `expired`); before, events just stopped;
+  - revocation sends each of the device's connections an id-null
+    `UNAUTHENTICATED` before the close; close reasons are exactly `replay`,
+    `revoked`, `expired`, `idle` (1001 on shutdown);
+  - a second `auth.pair.begin` while one is pending: `CONFLICT` with
+    `details.retry_after_ms`;
+  - string limits in params count Unicode code points, not bytes;
+  - `client_name` loses control and bidi characters before it is printed with
+    the pairing code, logged or stored;
+  - a job's `result` only for sessions holding the scope of the method that
+    started it (`jobs.get`, `jobs.list`, `job.*` events); `jobs.cancel` needs
+    that scope too;
+  - `profiles.list` answers `active_profile` (was `active`), `profiles.apply` /
+    `profiles.reset` answer `{active_profile}`, `notifications.acknowledge`
+    answers `{id, acknowledged}`, `jobs.list` returns every kept job without
+    pagination, `auth.devices.list` leaves out revoked devices,
+    `diagnostics.getLogs` reports `trace` lines as `debug` and accepts only
+    `debug|info|warn|error` as filter.
+- `nova-bridge-host --session-ttl-ms N`: host-only test flag for a short session
+  lifetime (conformance `session.expiry`); not compiled into the console builds.
+- Appendix B list bounds: at most 100 kept jobs (the oldest finished one is
+  dropped first; with 100 unfinished jobs a new one is refused as unavailable),
+  64 plugins, 32 profiles (the default plus the first 31 by file name) and 100
+  notifications; an item over 2 KiB is skipped (plugins, profiles) or has its
+  text cleaned and clipped (job errors, notifications). A `client_name` left
+  empty by cleaning is `INVALID_REQUEST`.
+- PS4/PS5: the pairing code is printed only while the payload's standard output
+  is a connected socket (the loader's connection); otherwise pairing is refused
+  (`CAPABILITY_UNAVAILABLE`), so the code never reaches klog, a console device
+  or a file. Docs: threat model L3 to L5, and how to reset all pairings.
+- NOVA-SDK pin moved to `0ca5372` (NOVA-SDK v1, now Apache-2.0; notice in
+  `THIRD_PARTY_NOTICES.md`). Aligned with its PROTOCOL.md:
+  - a session may revoke its own device without `ADMIN_OPERATIONS` (§4.2), so
+    a client can unpair itself on the consoles; another device still needs it;
+  - check order per §3.1: `CAPABILITY_UNSUPPORTED` before `PERMISSION_DENIED`
+    before `CAPABILITY_UNAVAILABLE`; a message on an expired session's
+    connection closes it before any limit is applied;
+  - unknown names in `requested_scopes` are ignored instead of rejected; a list
+    of only unknown names requests no scope; absent or empty requests the
+    default grant (§4.1);
+  - a subscribe that would exceed 64 patterns fails with `INVALID_REQUEST` and
+    leaves the set unchanged (was: truncated to 64) (§8).
+- Fix: events published concurrently (for example by the job worker and a
+  connection) could reach a client out of `seq` order; event numbering and
+  sending are now serialized.
+- The manifest no longer claims `events.system.health_changed`: NOVA never sent
+  it. It is now reported unsupported; apps poll `system.getHealth`.
+- CI and `BASELINE_BUILDS.md` run the conformance tool without
+  `--approve-elevated`, as on a console. The hardware test plan runs it with
+  `--revoke-self`.
 - `tools/nova-watch`: host tool that pairs (code from stdin) or logs in with a
   stored credential (written owner-only), subscribes to every event and prints
   each as one JSON line; used by step A5 of the hardware test plan. Tested

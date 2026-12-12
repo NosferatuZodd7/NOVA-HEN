@@ -15,6 +15,15 @@ and the services behind it — jobs, profiles, events, storage, telemetry, plugi
 kept separate behind one platform interface. It runs beside the activator's own services (FTP, installer, klog),
 not instead of them.
 
+What the apps get from it in v1: the console's status and health, live events, the progress of NOVA's own jobs and
+NOVA's own (redacted) log, over an authenticated, paired connection (built and tested on the host; never run on a
+console). Installing packages, files, saves, the kernel log, rest mode and on-screen notices are **not** in v1: for
+those the apps keep using the activator's own services (installer, FTP, klog) and Remote Play
+([`docs/COMPATIBILITY_MATRIX.md`](docs/COMPATIBILITY_MATRIX.md)).
+[OrbisLink](https://github.com/NosferatuZodd7/OrbisLink) (desktop) talks to it through its NOVA console provider (in
+builds with `ORBISLINK_WITH_NOVA`, off by default); [OrbisLinkTV](https://github.com/NosferatuZodd7/OrbisLinkTV)
+(Android TV) has a NOVA client that the app does not use yet.
+
 ## Status
 
 | Part | State |

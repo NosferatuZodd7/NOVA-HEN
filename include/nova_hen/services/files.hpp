@@ -9,6 +9,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -25,12 +26,14 @@ public:
     ~FilesService();
 
     ProviderSupport support() const;
-    // Re-checks every root; publishes files.roots_changed when one became available or unavailable.
+    // Re-checks every root; publishes files.roots_changed when one became available or unavailable, or its
+    // free_bytes appeared, disappeared or moved by kFreeSpaceStep since the last event (PROTOCOL.md §10.1).
     bool probe();
     void start(std::int64_t poll_ms = 5000);  // probe() on a background thread (USB drives come and go)
     void stop();
 
-    nlohmann::json roots() const;  // {roots: [{id, available, writable:false}]}
+    static constexpr std::uint64_t kFreeSpaceStep = 64ull << 20;
+    nlohmann::json roots() const;  // {roots: [{id, available, writable:false, free_bytes?}]}
     // `path` is "" for the root. NotFound: unknown root, missing, hidden, through a link or outside the root.
     Outcome<nlohmann::json> list(const std::string& root, const std::string& path, std::size_t offset,
                                  std::size_t limit) const;
@@ -41,8 +44,10 @@ private:
         FileRoot def;
         std::string real;  // realpath of def.path when available
         bool available = false;
+        std::optional<std::uint64_t> free, reported;  // now, and at the last event (or the start)
     };
     bool check(Root& r) const;
+    void measure(Root& r) const;
     bool hidden_path(const std::string& p) const;
     struct Found;
     Outcome<Found> resolve(const std::string& root, const std::string& path) const;

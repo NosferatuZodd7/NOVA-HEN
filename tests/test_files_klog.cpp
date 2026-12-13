@@ -43,9 +43,20 @@ std::unique_ptr<TestClient> client(nht::Env& env, std::vector<std::string> scope
 struct Provider : IFilesProvider {
     std::vector<FileRoot> r;
     std::vector<std::string> h;
+    std::optional<std::uint64_t> free;  // the same for every root
     ProviderSupport support() const override { return {true, true, {}}; }
     std::vector<FileRoot> roots() const override { return r; }
     std::vector<std::string> hidden() const override { return h; }
+    std::optional<std::uint64_t> free_bytes(const std::string&) const override { return free; }
+};
+
+// The simulated host with its platform id replaced, to see what a console backend gets.
+struct AsConsole : IPlatformInfo {
+    std::unique_ptr<IPlatformInfo> host;
+    std::string platform_id() const override { return "ps4"; }
+    Outcome<std::string> firmware_version() const override { return host->firmware_version(); }
+    Outcome<std::string> model() const override { return host->model(); }
+    Outcome<std::string> os_release() const override { return host->os_release(); }
 };
 
 struct KlogPort : IKlogProvider {
@@ -112,7 +123,7 @@ TEST(files_roots_and_listing) {
     CHECK(c->granted == json({"READ_SYSTEM", "READ_FILES"}));
     auto roots = c->call("files.roots");
     REQUIRE(code(roots) == "OK");
-    CHECK(roots["result"]["roots"] == json::parse(R"([{"id":"sim0","available":true,"writable":false},
+    CHECK(roots["result"]["roots"] == json::parse(R"([{"id":"sim0","available":true,"writable":false,"free_bytes":8589934592},
                                                      {"id":"usb7","available":false,"writable":false}])"));
     // The provider's hidden folder is left out; links are listed as links, never followed.
     auto top = c->call("files.list", {{"root", "sim0"}});
@@ -197,6 +208,63 @@ TEST(files_root_states) {
     env.rt->files().probe();
     CHECK_EQ(changed.load(), 2);
     CHECK_EQ(code(c->call("files.list", {{"root", "sim0"}})), "OK");
+}
+
+TEST(files_free_space_moves_of_64_mib_are_announced) {
+    nht::TempDir d;
+    Provider p;
+    p.r = {{"d", d.path, false}, {"gone", d.path + "/missing", false}};
+    p.free = 1000ull << 20;
+    EventBus bus;
+    int changed = 0;
+    bus.subscribe("files.roots_changed", [&](const BusEvent&) { ++changed; });
+    FilesService f(&p, d.path + "/nova", bus);
+    json roots = f.roots()["roots"];
+    CHECK_EQ(roots[0]["free_bytes"], 1000ull << 20);
+    CHECK(!roots[1].contains("free_bytes"));  // only for an available root
+    // Small moves add up against the value at the last event, not the last check.
+    for (int i = 0; i < 3; ++i) {
+        p.free = *p.free - (20ull << 20);
+        CHECK(!f.probe());
+    }
+    CHECK_EQ(f.roots()["roots"][0]["free_bytes"], 940ull << 20);  // the exact value is still served
+    p.free = *p.free - (4ull << 20);
+    CHECK(f.probe());
+    CHECK(!f.probe());
+    p.free = *p.free + (64ull << 20);
+    CHECK(f.probe());
+    p.free.reset();  // unknown now: announced once
+    CHECK(f.probe());
+    CHECK(!f.roots()["roots"][0].contains("free_bytes"));
+    CHECK(!f.probe());
+    CHECK_EQ(changed, 3);
+}
+
+TEST(files_stay_off_on_a_console_unless_the_config_turns_them_on) {
+    for (bool on : {false, true}) {
+        nht::TempDir data, files;
+        host::HostOptions ho;
+        ho.fixture_path = nht::fixture_path();
+        ho.data_dir = data.path;
+        ho.files_dir = files.path + "/sim";
+        auto p = host::make_host_platform(ho);
+        REQUIRE(p.is_ok());
+        Platform plat = std::move(p.value());
+        auto info = std::make_unique<AsConsole>();
+        info->host = std::move(plat.info);
+        plat.info = std::move(info);
+        RuntimeOptions ro;
+        ro.data_dir = data.path;
+        Config::Features ft;
+        ft.files = on;
+        ro.features = ft;
+        auto rt = Runtime::create(std::move(plat), ro);
+        REQUIRE(rt.is_ok());
+        auto s = rt.value()->files().support();
+        CHECK_EQ(s.supported, on);
+        if (!on) CHECK(s.limitations.at(0).find("features.files") != std::string::npos);
+        CHECK_EQ(rt.value()->files().roots()["roots"].size(), on ? 2u : 0u);
+    }
 }
 
 TEST(files_never_show_nova_data_or_kernel_trees) {

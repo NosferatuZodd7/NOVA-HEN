@@ -181,6 +181,11 @@ public:
     virtual ProviderSupport support() const = 0;
     virtual std::vector<FileRoot> roots() const = 0;
     virtual std::vector<std::string> hidden() const = 0;  // absolute paths, e.g. the activators' folders
+    // Free bytes of the file system holding `path` (an available root's real path); empty when unknown.
+    virtual std::optional<std::uint64_t> free_bytes(const std::string& path) const {
+        (void)path;
+        return std::nullopt;
+    }
 };
 
 // Draft 1.2 (PROTOCOL.md §10.2): the activator's own klog service on 127.0.0.1, which NOVA relays as a TCP

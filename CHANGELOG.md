@@ -5,6 +5,14 @@ protocol version.
 
 ## Unreleased
 
+- Draft 1.2 files on a console are now **off** unless `config.json` sets `"features": {"files": true}`; with it
+  off the manifest says `files.read` is unsupported and why (the simulated host follows its fixture). `files.roots`
+  adds `free_bytes` for an available root (statfs on PS4/PS5, the fixture's value on the host), and
+  `files.roots_changed` is also published when that value appears, disappears or moves by 64 MiB since the last
+  event (NOVA-SDK PROTOCOL.md §10.1; pin moved from `ffa5109` to `72b090d`, whose conformance checks
+  `free_bytes`). New tests `files_free_space_moves_of_64_mib_are_announced`,
+  `files_stay_off_on_a_console_unless_the_config_turns_them_on`. HARDWARE_TEST_PLAN.md A14 now turns the feature
+  on first. **Build verified and host tests only**: USB roots never listed on a console.
 - Draft 1.2 console notices and approval by on-screen code (NOVA-SDK PROTOCOL.md §10.3, §10.4; pin moved from
   `127d6fb` to `ffa5109`, which adds them). Both are **off** unless `config.json` turns them on in the new
   `features` section (`notify`, `screen_approval`; profiles cannot set it), and the start-up log warns when one

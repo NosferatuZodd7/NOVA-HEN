@@ -26,7 +26,7 @@
     "supported": true,
     "populate": true,
     "limitations": ["draft 1.2: not released, needs hardware test"],
-    "roots": [{"id": "sim0", "path": "${FILES_DIR}"},
+    "roots": [{"id": "sim0", "path": "${FILES_DIR}", "free_bytes": 8589934592},
               {"id": "usb7", "path": "${FILES_DIR}-usb7", "mount_point": true}],
     "hidden": ["${FILES_DIR}/private"]
   },

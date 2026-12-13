@@ -235,7 +235,8 @@ private:
     Section s_;
 };
 
-// Draft 1.2. "${FILES_DIR}" in a root path is the simulated tree; "populate": true creates its sample content.
+// Draft 1.2. "${FILES_DIR}" in a root path is the simulated tree; "populate": true creates its sample content;
+// a root's "free_bytes" is its simulated free space.
 class HostFiles final : public IFilesProvider {
 public:
     HostFiles(json j, const std::string& files_dir) : s_{std::move(j)} {
@@ -244,8 +245,11 @@ public:
             if (pos != std::string::npos) p.replace(pos, 12, files_dir);
             return p;
         };
-        for (auto& r : s_.j.value("roots", json::array()))
+        for (auto& r : s_.j.value("roots", json::array())) {
             roots_.push_back({r.value("id", ""), sub(r.value("path", "")), r.value("mount_point", false)});
+            if (r.contains("free_bytes") && r["free_bytes"].is_number_unsigned())
+                free_.emplace_back(roots_.back().path, r["free_bytes"].get<std::uint64_t>());
+        }
         for (auto& h : s_.j.value("hidden", json::array()))
             if (h.is_string()) hidden_.push_back(sub(h));
         if (s_.j.value("populate", false)) populate(files_dir);
@@ -253,6 +257,13 @@ public:
     ProviderSupport support() const override { return s_.support(); }
     std::vector<FileRoot> roots() const override { return roots_; }
     std::vector<std::string> hidden() const override { return hidden_; }
+    // Simulated: the root's fixture "free_bytes" (the host disk's own free space would make tests flaky).
+    std::optional<std::uint64_t> free_bytes(const std::string& path) const override {
+        std::error_code ec;
+        for (auto& [root, bytes] : free_)
+            if (std::filesystem::equivalent(root, path, ec)) return bytes;
+        return std::nullopt;
+    }
 
 private:
     static void populate(const std::string& d) {
@@ -267,6 +278,7 @@ private:
     }
     Section s_;
     std::vector<FileRoot> roots_;
+    std::vector<std::pair<std::string, std::uint64_t>> free_;
     std::vector<std::string> hidden_;
 };
 

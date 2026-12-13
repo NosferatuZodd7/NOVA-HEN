@@ -45,7 +45,7 @@ runner's default compiler.
 
 NOVA-SDK's black-box conformance tool, against the simulated host Bridge
 (NOVA-SDK v1 freeze candidate 2 plus draft 1.2, `4480563`, the commit
-`NOVA_SDK_COMMIT` in `CMakeLists.txt` pinned then; now `ffa5109`):
+`NOVA_SDK_COMMIT` in `CMakeLists.txt` pinned then; now `72b090d`):
 
 ```sh
 python3 ../nova-sdk/conformance/run_with_bridge.py --conformance /path/to/nova-conformance \
@@ -103,6 +103,20 @@ Conformance (`--limits --revoke-self`, `nova-bridge-host --port 0`), NOVA-SDK `f
 The skips without the features include `notify.granted` (capability
 unsupported) and `approval.screen_grants` (no code on the screen). Host tests:
 10/10 with GCC; console payloads build in CI. Build verified only.
+
+### Draft 1.2 files gate and free space (NOVA-SDK `72b090d`)
+
+Conformance (`--limits --revoke-self`, `nova-bridge-host --port 0`), NOVA-SDK
+`72b090d` (its `files.roots` check now validates `free_bytes`):
+
+| Host Bridge options | Result |
+|---|---|
+| built-in fixture | 81 passed, 0 failed, 8 skipped |
+| `--fixtures fixtures/host/default.json` | 91 passed, 0 failed, 7 skipped |
+| same, `--notify --screen-approval` | 97 passed, 0 failed, 4 skipped |
+
+Host tests: 10/10 with GCC, Clang, ASan+UBSan and TSan. On PS4/PS5 the files
+backend is off unless `features.files` is true. Build verified only.
 
 ## Console payloads (cross-build only)
 

@@ -13,6 +13,16 @@ const IClock& default_clock() {
     static SystemClock c;
     return c;
 }
+
+// Draft 1.2 files on a console stay off until hardware proof: the manifest says how to turn them on.
+class FilesOff final : public IFilesProvider {
+public:
+    ProviderSupport support() const override {
+        return {false, false, {"off by default: set features.files to true in the config (draft 1.2, needs hardware test)"}};
+    }
+    std::vector<FileRoot> roots() const override { return {}; }
+    std::vector<std::string> hidden() const override { return {}; }
+};
 }  // namespace
 
 Outcome<std::unique_ptr<Runtime>> Runtime::create(Platform platform, RuntimeOptions opts) {
@@ -123,6 +133,8 @@ Outcome<std::unique_ptr<Runtime>> Runtime::create(Platform platform, RuntimeOpti
     diag.add_report_section("config", [self] { return config_to_json(self->config_->get()); });
 
     // Draft 1.2: read-only files metadata and the klog relay (null providers: unsupported).
+    const Config::Features features = r.opts_.features.value_or(cfg.features);
+    if (r.platform_.files && !features.files && r.platform_.info->platform_id() != "host") r.platform_.files = std::make_unique<FilesOff>();
     r.files_ = std::make_unique<FilesService>(r.platform_.files.get(), dir, r.bus_);
     r.klog_ = std::make_unique<KlogRelay>(r.platform_.klog.get(), *r.clock_);
     bridge::BridgeDeps deps{*r.clock_,   *r.log_,      r.bus_,       *r.config_, r.platform_, *r.jobs_,
@@ -130,12 +142,11 @@ Outcome<std::unique_ptr<Runtime>> Runtime::create(Platform platform, RuntimeOpti
                             dir,          r.opts_.lan_enabled.value_or(cfg.bridge.lan_enabled)};
     deps.files = r.files_.get();
     deps.klog = r.klog_.get();
-    const Config::Features features = r.opts_.features.value_or(cfg.features);
     deps.notify = features.notify;
     deps.screen_approval = features.screen_approval;
-    if (features.notify || features.screen_approval)
-        r.log_->log(LogLevel::Warn, "config", std::string("draft 1.2 features on (not hardware tested):") +
-                                                  (features.notify ? " notify" : "") + (features.screen_approval ? " screen_approval" : ""));
+    if (features.notify || features.screen_approval || features.files)
+        r.log_->log(LogLevel::Warn, "config", std::string("draft 1.2 features on (not hardware tested):") + (features.notify ? " notify" : "") +
+                                                  (features.screen_approval ? " screen_approval" : "") + (features.files ? " files" : ""));
     r.bridge_ = std::make_unique<bridge::Bridge>(deps);
     Status s = r.bridge_->init();
     if (!s) return R::from(s);

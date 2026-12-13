@@ -69,8 +69,10 @@ FilesService::FilesService(IFilesProvider* provider, std::string nova_dir, Event
     }
     if (provider_ && provider_->support().supported)
         for (auto& def : provider_->roots()) {
-            Root r{def, {}, false};
+            Root r{def, {}, false, {}, {}};
             r.available = check(r);  // first state: no event
+            measure(r);
+            r.reported = r.free;
             roots_.push_back(r);
         }
 }
@@ -100,6 +102,10 @@ bool FilesService::check(Root& r) const {
     return !r.real.empty() && !hidden_path(r.real) && !hidden_path(r.def.path);
 }
 
+void FilesService::measure(Root& r) const {
+    r.free = r.available && provider_ ? provider_->free_bytes(r.real) : std::nullopt;
+}
+
 bool FilesService::probe() {
     std::vector<Root> copy;
     {
@@ -110,8 +116,13 @@ bool FilesService::probe() {
     for (auto& r : copy) {
         const bool was = r.available;
         r.available = check(r);
-        changed = changed || was != r.available;
+        measure(r);
+        const bool moved = r.free.has_value() != r.reported.has_value() ||
+                           (r.free && (*r.free > *r.reported ? *r.free - *r.reported : *r.reported - *r.free) >= kFreeSpaceStep);
+        changed = changed || was != r.available || moved;
     }
+    if (changed)
+        for (auto& r : copy) r.reported = r.free;
     {
         std::lock_guard<std::mutex> lk(mu_);
         roots_ = std::move(copy);
@@ -146,7 +157,11 @@ void FilesService::stop() {
 json FilesService::roots() const {
     std::lock_guard<std::mutex> lk(mu_);
     json arr = json::array();
-    for (const auto& r : roots_) arr.push_back({{"id", r.def.id}, {"available", r.available}, {"writable", false}});
+    for (const auto& r : roots_) {
+        json o = {{"id", r.def.id}, {"available", r.available}, {"writable", false}};
+        if (r.available && r.free) o["free_bytes"] = *r.free;
+        arr.push_back(std::move(o));
+    }
     return {{"roots", arr}};
 }
 

@@ -43,6 +43,7 @@ struct Config {
     struct Features {
         bool notify = false;           // console.notify (§10.3)
         bool screen_approval = false;  // privileged scopes approved by a code shown on the screen only (§10.4)
+        bool files = false;            // files.* on a console (§10.1); the simulated host follows its fixture
     } features;
 
     // Address the Bridge binds to: loopback unless LAN access was opted in.

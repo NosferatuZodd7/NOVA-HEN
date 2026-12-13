@@ -160,7 +160,7 @@ public:
 class Files final : public IFilesProvider {
 public:
     ProviderSupport support() const override {
-        return supported({"draft 1.2: not released, needs hardware test", "USB drives only (/mnt/usb0..7)", "metadata only, no file bytes"});
+        return supported({"draft 1.2: not released, needs hardware test", "off unless features.files is true in the config", "USB drives only (/mnt/usb0..7)", "metadata only, no file bytes"});
     }
     std::vector<FileRoot> roots() const override {
         std::vector<FileRoot> r;
@@ -168,6 +168,11 @@ public:
         return r;
     }
     std::vector<std::string> hidden() const override { return {"/data/GoldHEN", "/user/data/GoldHEN", "/data/etaHEN", "/user/data/etaHEN"}; }
+    std::optional<std::uint64_t> free_bytes(const std::string& path) const override {
+        struct statfs s {};
+        if (statfs(path.c_str(), &s) != 0) return std::nullopt;
+        return static_cast<std::uint64_t>(s.f_bavail) * static_cast<std::uint64_t>(s.f_bsize);
+    }
 };
 
 // Draft 1.2 (PROTOCOL.md §10.2), not released, needs a hardware test. The activator's own klog service on

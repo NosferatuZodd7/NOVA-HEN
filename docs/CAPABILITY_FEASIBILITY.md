@@ -1309,6 +1309,7 @@ The only A item, notify, is also what makes such an approval possible. So it com
 - **Bytes.** `files.read` (the bytes) waits for the transfer decision, because of nova-sdk: docs/PROTOCOL.md:23 and :38 (open question 6).
 - **New event.** `files.roots_changed {}`, from getmntinfo polling. `storage.changed` means NOVA's own storage (:353).
 - **Scope.** New `READ_FILES`: requested explicitly, not in the `tv` default.
+- **Console gate (done, build verified only).** The PS4/PS5 backends are off unless `config.json` sets `features.files`; with it off the manifest reports `files.read` unsupported. It stays off by default until a hardware run (HARDWARE_TEST_PLAN.md A14) proves it and the maintainer approves. `files.roots_changed` also fires on a free-space move of 64 MiB (nova-sdk PROTOCOL.md §10.1).
 - **Roots.**
   - Chosen by the maintainer, probed at start, `available:false` when unreachable.
   - Never /dev, /proc, /sys or /kern; never /data/nova's secrets; never the activators' folders.

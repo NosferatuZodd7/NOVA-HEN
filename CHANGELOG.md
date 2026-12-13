@@ -5,6 +5,14 @@ protocol version.
 
 ## Unreleased
 
+- `nova-conformance.exe` for the hardware test on Windows (no WSL): the `nova-watch-windows` CI job also builds
+  NOVA-SDK's `nova-conformance` at the pinned commit with the static C runtime, runs it against the mock Bridge
+  with `--limits --revoke-self` (every check must pass or skip), and uploads it with its `.sha256` as the
+  artifact `nova-conformance-windows-x64`. New docs/HARDWARE_TEST_WINDOWS.md: the PS4 steps of the hardware test
+  plan as PowerShell commands (download and `Get-FileHash` checks, sending the ELF and reading the loader's
+  output, LAN binding, pairing, conformance with and without `--limits`, events, clean-up, a redaction one-liner),
+  with a PS5 variant; NOVA has never run on a PS5. **Build verified and CI smoke test only**: not yet run against
+  a console.
 - Hardware test (PS4, nexHEN v1.05, firmware 11.00, ELF of `a79baaa`): A13 passed from the home screen. The
   toast showed the same code as the loader's output, `nova.log` said `pairing toast: request returned 0x00000000`,
   and the toast did not stay in the notification list. Not yet tested: during a game, an expired pairing, PS5.

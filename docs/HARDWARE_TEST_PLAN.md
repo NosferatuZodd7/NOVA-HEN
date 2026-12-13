@@ -73,7 +73,9 @@ pending (needs hardware test before release: A13). It never writes it to klog
 ### 1.4 PC
 
 - Linux or macOS (on Windows, WSL). `socat`, or the payload SDK's deploy tool
-  (it runs `socat`), and `sha256sum` (macOS: `shasum -a 256`).
+  (it runs `socat`), and `sha256sum` (macOS: `shasum -a 256`). On Windows
+  without WSL: [HARDWARE_TEST_WINDOWS.md](HARDWARE_TEST_WINDOWS.md), the same
+  steps as PowerShell commands, with the two tools below from CI.
 - `nova-conformance`, built from the NOVA-SDK commit this repository pins
   (`NOVA_SDK_COMMIT` in `CMakeLists.txt`), as CI does:
 
@@ -83,6 +85,11 @@ pending (needs hardware test before release: A13). It never writes it to klog
     -DNOVA_BUILD_TESTS=OFF -DNOVA_BUILD_EXAMPLES=OFF -DNOVA_BUILD_MOCK_BRIDGE=OFF -DNOVA_BUILD_C_API=OFF -DNOVA_INSTALL=OFF
   cmake --build build-sdk -j2 --target nova-conformance
   ```
+
+  On Windows without WSL: `nova-conformance.exe` from the CI artifact
+  `nova-conformance-windows-x64` of the same run as the ELF (built from the
+  pinned commit; check it against its `.sha256`). Build verified and
+  smoke-tested in CI against the mock Bridge; not yet run against a console.
 
 - `nova-watch` from a host build of this repository (`build/nova-watch`; built
   when the NOVA-SDK client is available, which is the default). It pairs or logs

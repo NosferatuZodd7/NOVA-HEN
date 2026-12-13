@@ -132,3 +132,47 @@ jobs:
             build/source/platform/${{ matrix.target.name }}/nova-hen-${{ matrix.target.name }}.elf
             build/source/platform/${{ matrix.target.name }}/nova-hen-${{ matrix.target.name }}.elf.sha256
           if-no-files-found: error
+
+  # nova-watch.exe for the hardware test plan on Windows (no WSL). Only this tool builds on Windows.
+  # Temporary own NOVA-SDK ref: the Winsock transport is newer than NOVA_SDK_REF; step (b) aligns them.
+  nova-watch-windows:
+    runs-on: windows-latest
+    env:
+      NOVA_SDK_WINDOWS_REF: 127d6fb49b42b96afdf38eb48a93adf05e600357
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          path: NOVA-HEN
+      - uses: actions/checkout@v4
+        with:
+          repository: NosferatuZodd7/NOVA-SDK
+          ref: ${{ env.NOVA_SDK_WINDOWS_REF }}
+          path: nova-sdk
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build nova-watch.exe (static C runtime)
+        run: |
+          cmake -S NOVA-HEN -B build -DNOVA_SDK_DIR="$(cygpath -m "$PWD/nova-sdk")" -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+          cmake --build build --config Release --target nova-watch
+      - name: Build NOVA-SDK's mock Bridge (smoke test only)
+        run: |
+          cmake -S nova-sdk -B sdk-build -DNOVA_BUILD_TESTS=OFF -DNOVA_BUILD_C_API=OFF -DNOVA_BUILD_CONFORMANCE=OFF -DNOVA_BUILD_EXAMPLES=OFF
+          cmake --build sdk-build --config Release --target nova-mock-bridge
+      - name: Smoke test (pairing, events, DPAPI store)
+        run: python -I NOVA-HEN/tests/test_watch_tool_windows.py sdk-build/mock_bridge/Release/nova-mock-bridge.exe build/Release/nova-watch.exe
+      - name: Checksum
+        run: |
+          mkdir out && cp build/Release/nova-watch.exe out/
+          cd out && sha256sum nova-watch.exe | tee nova-watch.exe.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nova-watch-windows-x64
+          path: |
+            out/nova-watch.exe
+            out/nova-watch.exe.sha256
+          if-no-files-found: error

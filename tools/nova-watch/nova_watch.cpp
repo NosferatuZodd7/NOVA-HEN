@@ -2,18 +2,37 @@
 // nova-watch: prints every event a NOVA Bridge publishes, one JSON line each on
 // stdout, for docs/HARDWARE_TEST_PLAN.md. Host tool built on NOVA-SDK's client.
 // Status goes to stderr; the device secret and the pairing code are never printed.
-#include <sys/stat.h>
-
+// Builds on Linux/macOS and, on its own (no runtime), on Windows.
 #include <chrono>
 #include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <iostream>
+#include <optional>
 #include <string>
 #include <thread>
 
-#include <nova/client.hpp>
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <wincrypt.h>
+#include <dpapi.h>
+
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#else
+#include <sys/stat.h>
 
 #include "nova_hen/common/fs.hpp"
+#endif
+
+#include <nova/client.hpp>
 
 using nlohmann::json;
 
@@ -26,7 +45,8 @@ int usage() {
     std::fputs("usage: nova-watch --host HOST [--port N] --store FILE [--pair]\n"
                "  --host HOST   address of the NOVA Bridge (it must listen on the LAN for a console)\n"
                "  --port N      Bridge port (default 7710)\n"
-               "  --store FILE  device credential: written owner-only by --pair, read otherwise\n"
+               "  --store FILE  device credential: written by --pair, read otherwise; owner-only\n"
+               "                (on Windows encrypted for your account with DPAPI)\n"
                "  --pair        pair first; the 6-digit code is read from stdin\n"
                "Prints each event as one JSON line on stdout; Ctrl-C stops.\n",
                stderr);
@@ -37,6 +57,76 @@ int fail(const std::string& what) {
     std::fprintf(stderr, "nova-watch: %s\n", what.c_str());
     return 1;
 }
+
+// The credential store (PROTOCOL.md 4.5: secure storage). POSIX: a file readable by the owner only.
+// Windows: the file holds the credential encrypted with DPAPI for the current Windows account, never
+// the device secret in clear; another account or PC cannot decrypt it.
+#if defined(_WIN32)
+bool store_exists(const std::string& path) {
+    std::error_code ec;
+    return std::filesystem::exists(std::filesystem::path(path), ec);
+}
+
+bool save_credential(const std::string& path, const std::string& text) {
+    DATA_BLOB in{static_cast<DWORD>(text.size()), reinterpret_cast<BYTE*>(const_cast<char*>(text.data()))};
+    DATA_BLOB out{};
+    if (!::CryptProtectData(&in, L"nova-watch", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out)) return false;
+    const auto wpath = std::filesystem::path(path);
+    HANDLE f = ::CreateFileW(wpath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    bool ok = f != INVALID_HANDLE_VALUE;
+    DWORD written = 0;
+    if (ok) ok = ::WriteFile(f, out.pbData, out.cbData, &written, nullptr) && written == out.cbData;
+    if (f != INVALID_HANDLE_VALUE) {
+        ::CloseHandle(f);
+        if (!ok) ::DeleteFileW(wpath.c_str());
+    }
+    ::LocalFree(out.pbData);
+    return ok;
+}
+
+std::optional<std::string> load_credential(const std::string& path, std::string& err) {
+    std::ifstream f(std::filesystem::path(path), std::ios::binary);
+    std::string blob((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (!f.good() && !f.eof()) {
+        err = "cannot read " + path;
+        return std::nullopt;
+    }
+    DATA_BLOB in{static_cast<DWORD>(blob.size()), reinterpret_cast<BYTE*>(blob.data())};
+    DATA_BLOB out{};
+    if (blob.empty() || !::CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out)) {
+        err = path + " cannot be decrypted by this Windows account: not a nova-watch credential, or made elsewhere";
+        return std::nullopt;
+    }
+    std::string text(reinterpret_cast<const char*>(out.pbData), out.cbData);
+    ::SecureZeroMemory(out.pbData, out.cbData);
+    ::LocalFree(out.pbData);
+    return text;
+}
+#else
+bool store_exists(const std::string& path) { return nova::hen::path_exists(path); }
+
+bool save_credential(const std::string& path, const std::string& text) {
+    return static_cast<bool>(nova::hen::write_file_atomic(path, text, /*private_mode=*/true));
+}
+
+std::optional<std::string> load_credential(const std::string& path, std::string& err) {
+    struct stat st {};
+    if (::stat(path.c_str(), &st) != 0) {
+        err = "cannot read " + path;
+        return std::nullopt;
+    }
+    if (st.st_mode & 077) {
+        err = path + " is readable by others: chmod 600 it";
+        return std::nullopt;
+    }
+    auto text = nova::hen::read_file(path);
+    if (!text) {
+        err = "cannot read " + path;
+        return std::nullopt;
+    }
+    return text.value();
+}
+#endif
 
 }  // namespace
 
@@ -64,7 +154,7 @@ int main(int argc, char** argv) {
 
     if (pair) {
         // Overwriting would lose a pairing that stays registered on the console.
-        if (nova::hen::path_exists(store)) return fail(store + " already exists: remove it, or run without --pair");
+        if (store_exists(store)) return fail(store + " already exists: remove it, or run without --pair");
         if (auto c = client.connect(opts); !c.ok()) return fail("cannot connect: " + c.error().message);
         auto ticket = client.pair_begin(opts.client_name, opts.client_kind).get();
         if (!ticket.ok()) return fail("pairing refused: " + ticket.error().message);
@@ -75,18 +165,22 @@ int main(int argc, char** argv) {
         if (!paired.ok()) return fail("pairing failed: " + paired.error().message);
         const auto& cred = paired->credentials;
         json saved = {{"device_id", cred.device_id}, {"device_secret", cred.device_secret}};
-        if (!nova::hen::write_file_atomic(store, saved.dump(), /*private_mode=*/true))
-            return fail("cannot write " + store);
+        if (!save_credential(store, saved.dump())) return fail("cannot write " + store);
         auto login = client.login(cred).get();
         if (!login.ok()) return fail("login failed: " + login.error().message);
-        std::fprintf(stderr, "nova-watch: paired as %s; credential saved to %s (owner-only)\n", cred.device_id.c_str(),
-                     store.c_str());
+        std::fprintf(stderr, "nova-watch: paired as %s; credential saved to %s (%s)\n", cred.device_id.c_str(),
+                     store.c_str(),
+#if defined(_WIN32)
+                     "encrypted for this Windows account"
+#else
+                     "owner-only"
+#endif
+        );
     } else {
-        struct stat st {};
-        if (::stat(store.c_str(), &st) != 0) return fail("cannot read " + store);
-        if (st.st_mode & 077) return fail(store + " is readable by others: chmod 600 it");
-        auto text = nova::hen::read_file(store);
-        json saved = text ? json::parse(text.value(), nullptr, false) : json();
+        std::string err;
+        auto text = load_credential(store, err);
+        if (!text) return fail(err);
+        json saved = json::parse(*text, nullptr, false);
         if (!saved.is_object() || !saved.value("device_id", json()).is_string() ||
             !saved.value("device_secret", json()).is_string())
             return fail(store + " is not a nova-watch credential");

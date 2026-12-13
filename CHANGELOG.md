@@ -5,6 +5,14 @@ protocol version.
 
 ## Unreleased
 
+- `nova-watch` on Windows (no WSL): on Windows only this tool builds (the runtime and its tests stay POSIX), and
+  it needs a NOVA-SDK with the Winsock transport. The stored credential is encrypted with DPAPI for the current
+  Windows account, so the file never holds the device secret in clear; POSIX keeps the owner-only (0600) file.
+  New CI job `nova-watch-windows` (MSVC, static C runtime) builds `nova-watch.exe`, runs a smoke test against
+  NOVA-SDK's mock Bridge (pairing, events, encrypted store, refusals) and uploads it with its `.sha256` as the
+  artifact `nova-watch-windows-x64`. That job uses its own NOVA-SDK ref until step (b) aligns `NOVA_SDK_REF`;
+  the commits between the two change no protocol. **Build verified and CI smoke test only**: not yet used
+  against a console.
 - Transport, closing behaviour changed: the bridge no longer shuts down both directions and closes at once.
   After its last answer (a close frame such as 1009, 1002, 1003, 1007, 1008 or 1001, or an HTTP error) it
   shuts down only its send side (`SHUT_WR`), reads and drops what the client still sends until the client

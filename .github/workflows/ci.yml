@@ -13,7 +13,7 @@ permissions:
 # for it (NOVA_SDK_DIR defaults to ../nova-sdk).
 # Same commit as NOVA_SDK_COMMIT in CMakeLists.txt.
 env:
-  NOVA_SDK_REF: 4480563698adbbd0129026cef5840ddb7a2cd0a9
+  NOVA_SDK_REF: 127d6fb49b42b96afdf38eb48a93adf05e600357
 
 jobs:
   host:
@@ -134,11 +134,8 @@ jobs:
           if-no-files-found: error
 
   # nova-watch.exe for the hardware test plan on Windows (no WSL). Only this tool builds on Windows.
-  # Temporary own NOVA-SDK ref: the Winsock transport is newer than NOVA_SDK_REF; step (b) aligns them.
   nova-watch-windows:
     runs-on: windows-latest
-    env:
-      NOVA_SDK_WINDOWS_REF: 127d6fb49b42b96afdf38eb48a93adf05e600357
     defaults:
       run:
         shell: bash
@@ -150,7 +147,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: NosferatuZodd7/NOVA-SDK
-          ref: ${{ env.NOVA_SDK_WINDOWS_REF }}
+          ref: ${{ env.NOVA_SDK_REF }}
           path: nova-sdk
       - uses: actions/setup-python@v5
         with:

@@ -5,6 +5,15 @@ protocol version.
 
 ## Unreleased
 
+- NOVA-SDK pin moved from `4480563` to `127d6fb` (`NOVA_SDK_COMMIT`, CI `NOVA_SDK_REF`); the
+  `nova-watch-windows` job now uses the common ref instead of its own. The SDK commits in between add the
+  Winsock TCP transport and `BCryptGenRandom` as the Windows random source, make the client's `receive()` wait in
+  100 ms slices so `close()` ends it, and make the mock Bridge half-close and drain before closing. No change to
+  the protocol, the test vectors or the crypto on POSIX or the consoles; NOVA-HEN needed no code change. The SDK
+  is still Apache-2.0 with the same `NOTICE` (THIRD_PARTY_NOTICES.md names the new commit). Host tests (GCC,
+  Clang, ASan+UBSan, TSan) and NOVA-SDK conformance passed against it; PS4/PS5 payloads build. `release.yml`
+  still names `4480563` and was not changed here, so a release run stops at the SDK commit check until it is
+  moved too. **Build verified and host tests only.**
 - Pairing toast: its outcome is now logged. In the first PS4 run (nexHEN v1.05, firmware 11.00) the toast never
   appeared while the ELF loader's own notification did, and NOVA ignored the result of
   `sceKernelSendNotificationRequest`, so nothing showed why. Each pairing now adds one `auth` line,
@@ -21,7 +30,7 @@ protocol version.
   Windows account, so the file never holds the device secret in clear; POSIX keeps the owner-only (0600) file.
   New CI job `nova-watch-windows` (MSVC, static C runtime) builds `nova-watch.exe`, runs a smoke test against
   NOVA-SDK's mock Bridge (pairing, events, encrypted store, refusals) and uploads it with its `.sha256` as the
-  artifact `nova-watch-windows-x64`. That job uses its own NOVA-SDK ref until step (b) aligns `NOVA_SDK_REF`;
+  artifact `nova-watch-windows-x64`. That job used its own NOVA-SDK ref until the pin moved to `127d6fb` (above);
   the commits between the two change no protocol. **Build verified and CI smoke test only**: not yet used
   against a console.
 - Transport, closing behaviour changed: the bridge no longer shuts down both directions and closes at once.

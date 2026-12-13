@@ -45,7 +45,7 @@ runner's default compiler.
 
 NOVA-SDK's black-box conformance tool, against the simulated host Bridge
 (NOVA-SDK v1 freeze candidate 2 plus draft 1.2, `4480563`, the commit
-`NOVA_SDK_COMMIT` in `CMakeLists.txt` pins):
+`NOVA_SDK_COMMIT` in `CMakeLists.txt` pinned then; now `127d6fb`):
 
 ```sh
 python3 ../nova-sdk/conformance/run_with_bridge.py --conformance /path/to/nova-conformance \
@@ -66,7 +66,7 @@ flag, not in the console builds) after `--port 0` to run it too. Result then: 78
 ### Draft 1.2 working tree (files metadata, klog relay; not released)
 
 Built from the draft 1.2 working tree before it was committed (NOVA-SDK draft 1.2,
-now pinned as `4480563`). Not a release baseline.
+pinned as `4480563` at the time). Not a release baseline.
 
 | Build | Result |
 |---|---|

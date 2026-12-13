@@ -2,7 +2,7 @@
 
 | Component | Use | Licence | Shipped in this repository |
 |---|---|---|---|
-| NOVA-SDK (`nova::protocol`, `nova::client` for tests), pinned commit `4480563` | protocol codec, crypto helpers, WebSocket framing | Apache-2.0, see below | no — built from a sibling checkout or fetched at configure time |
+| NOVA-SDK (`nova::protocol`, `nova::client` for tests), pinned commit `127d6fb` | protocol codec, crypto helpers, WebSocket framing | Apache-2.0, see below | no — built from a sibling checkout or fetched at configure time |
 | nlohmann/json 3.11.3 | JSON (via NOVA-SDK) | MIT | no — vendored in NOVA-SDK |
 | ps4-payload-sdk v0.9 | PS4 payload build profile (`cmake/toolchains/ps4.cmake`) | GPL-3.0-or-later, see below | no — downloaded by the developer or CI |
 | ps5-payload-sdk v0.50 | PS5 payload build profile (`cmake/toolchains/ps5.cmake`) | GPL-3.0-or-later, see below | no — downloaded by the developer or CI |

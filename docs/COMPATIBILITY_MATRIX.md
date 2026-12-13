@@ -9,7 +9,11 @@ platform; **Build verified** = compiles and links for the console, never run;
 **Unsupported** = the backend reports `Unsupported` / `CAPABILITY_UNSUPPORTED`.
 No row is device verified.
 
-Hardware verification: nothing has run on a console yet. A row becomes Device
+Hardware verification: one partial run on a PS4 (firmware 11.00, nexHEN v1.05
+build 63, its ELF loader on 9021; [HARDWARE_TEST_PLAN.md, section 10](HARDWARE_TEST_PLAN.md#10-runs-so-far)).
+Start-up, the log file, LAN binding, pairing and session events were seen to
+work there. No row changes level until the plan's section 6 is met (it needs a
+conformance run, not done yet). Nothing has run on a PS5. A row becomes Device
 verified for a console only through [HARDWARE_TEST_PLAN.md](HARDWARE_TEST_PLAN.md)
 and its filled-in results.
 
@@ -183,14 +187,20 @@ standard-output path. It reads and writes no device secret or credential store.
 payload SDK's public headers, or the NOVA Runtime has not implemented it yet. It is
 never replaced by made-up data.
 
-## Console runtime facts (not verified on hardware)
+## Console runtime facts
 
-- Data directory `/data/nova`. The NOVA Runtime does not read or write the
+Not verified on hardware unless marked "PS4 run": seen in the PS4 run above,
+which is not Device verification.
+
+- Data directory `/data/nova` (PS4 run: created, with `config.json`,
+  `jobs.json`, `logs/`, `profiles/`, `recovery/` and `.running`). The NOVA Runtime does not read or write the
   activator's or other payloads' files.
 - Port 7710, bound to `127.0.0.1` unless `bridge.lan_enabled` is `true` in
-  `/data/nova/config.json`.
+  `/data/nova/config.json` (PS4 run: both).
 - The pairing code is written to standard output; payload loaders usually send
-  it back to the connection that sent the payload. Not written to klog. After
+  it back to the connection that sent the payload (PS4 run: nexHEN's ELF
+  loader did, and pairing worked; the code was not in `nova.log`). Not written
+  to klog (klog not checked yet). After
   that it is also shown as an on-screen toast while the pairing is pending
   (needs hardware test before release: whether it shows during games and
   whether it stays in the console's notification list are unknown).

@@ -1,8 +1,8 @@
 # Hardware test plan (PS4 and PS5)
 
-The NOVA Runtime has **never run on a console**. Every console statement in
-this repository is "Build verified": the payloads compile and link, nothing
-more. This plan is the step-by-step run on a real PS4 and a real PS5 that turns
+The NOVA Runtime has run once on a PS4, in part ([section 10](#10-runs-so-far)),
+and never on a PS5. Every console statement in this repository is still "Build
+verified" (the payloads compile and link) until a row meets [section 6](#6-what-counts-as-verified). This plan is the step-by-step run on a real PS4 and a real PS5 that turns
 a row into **Device verified**, per console. Run it on each console separately
 and fill in one results sheet per console ([section 8](#8-results-template)).
 
@@ -48,6 +48,13 @@ the loader offers, not which activator it comes from:
 |---|---|---|
 | Network ELF loader | The PC sends the file over TCP to the port the activator documents. Use that port. For reference, the payload SDKs' deploy tools default to 9021, the port of the ELF loader their samples target; other loaders listen elsewhere. | Yes, if the loader sends the payload's output (stdout and stderr) back over the same connection. |
 | On-console menu loader | The ELF is picked from console storage or USB. | Only in part: start-up can be checked through the log file, but the pairing code (below) cannot be read, so every pairing step is **Blocked**. |
+
+Use the loader the activator already runs, and only that one: do not start a
+second ELF loader of your own. Two loaders on one console can both claim the
+port, and each send may reach either of them. For example, nexHEN runs its ELF
+loader on 9021 and a BIN loader (PS4) on 9090 (nexHEN `README.md`, Ports). Send
+the ELF to 9021. Do not use the activator's payload folder or menu: a payload
+started that way has no output reaching the PC.
 
 The pairing code is printed on the payload's standard output, which a network
 loader usually sends back to the PC, and pairing is refused without it. Since
@@ -116,7 +123,7 @@ results, and send exactly that file.
 | L3 | If start-up fails instead. | One line and the payload exits: `NOVA: runtime failed: <reason>` or `NOVA: bridge failed: <reason>`. Record it (redacted) as Fail. |
 | L4 | From the PC, try `192.0.2.21:7710` (for example `orbislink-cli services --host 192.0.2.21`). | NOVA does **not** answer: by default it binds `127.0.0.1` only. |
 | L5 | List `/data/nova` with the activator's file access. | The files below; nothing written anywhere else. |
-| L6 | Read `/data/nova/logs/nova.log`. | The same log lines as terminal A. This is also how to check start-up with a loader that shows no output. |
+| L6 | Read `/data/nova/logs/nova.log`. | The same log lines as terminal A (`... info [runtime] ...`, `... info [transport] ...`), without the banner: `NOVA Runtime (PS4/PS5): Bridge listening on port 7710` and the L3 failure lines are printed straight to the loader's output, not through the logger (`source/platform/ps4/main.cpp:27-35`, same for ps5). This is also how to check start-up with a loader that shows no output: there, the `listening on` line stands in for the banner. |
 
 Files NOVA writes, all under `/data/nova` (some appear only once used):
 
@@ -239,11 +246,11 @@ not yet verified).
 | A2 | Pair: `orbislink-cli nova-pair --host 192.0.2.21` and type the code from terminal A, or in the app: Settings → Consoles → *Status of the console in use* → **Pair with NOVA…**. | Paired. Terminal A shows the code line (only while terminal A's connection is open, A11); `nova.log` shows `pairing started` and `device paired`, never the code. |
 | A3 | Pairing errors: a wrong code; three wrong codes; waiting more than 120 s. | "Wrong code" (the pairing stays); cancelled after three; expired. Each wrong code counts towards the per-address limit. |
 | A4 | Status: `orbislink-cli nova-status --host 192.0.2.21`, and the app's **NOVA** line. | Login works. Manifest: `games.*` and `plugins.*` Unsupported; `telemetry.metrics` with NOVA's own metrics only; `events.session.started`, `events.session.ended`, `events.device.connected`, `events.device.disconnected` supported. No privileged scope (`MANAGE_PLUGINS`, `ADMIN_OPERATIONS`) is granted: the consoles have no approval prompt. |
-| A5 | Events, in terminal B: `nova-watch --host 192.0.2.21 --store nova-watch.json --pair` and type the code from terminal A (later runs: the same without `--pair`). Then log a second client in and out: `orbislink-cli nova-status --host 192.0.2.21`, or a second `nova-watch` with the same `--store` stopped with Ctrl-C. | One JSON line per event: `device.connected {device_id, client_name, client_kind}`, then `session.started {session_id, device_id}`; on close `session.ended` with the same `session_id`, then `device.disconnected`. `nova-watch.json` is created owner-only (0600) and holds the device secret: never share it. Nothing secret is printed. Stop with Ctrl-C (exit status 0). |
-| A6 | Log: watch terminal A and `logs/nova.log` during A2 and A4; keep the activator's klog viewer open. | NOVA's lines (connections, logins, pairing) appear in both, with the client's address and name (redact them). The pairing code appears only in terminal A: **never** in `nova.log` or klog. |
+| A5 | Events, in terminal B: `nova-watch --host 192.0.2.21 --store nova-watch.json --pair` and type the code from terminal A (later runs: the same without `--pair`). Then log a second client in and out: `orbislink-cli nova-status --host 192.0.2.21`, or a second `nova-watch` with the same `--store` stopped with Ctrl-C. | One JSON line per event: `device.connected {device_id, client_name, client_kind}`, then `session.started {session_id, device_id}`; on close `session.ended` with the same `session_id`, then `device.disconnected`. `seq` rises but may skip numbers: it counts every event of the Bridge, including the `hello` each new connection gets, not only those sent to this client (NOVA-SDK PROTOCOL.md §2). `nova-watch.json` is created owner-only (0600) and holds the device secret: never share it. Nothing secret is printed. Stop with Ctrl-C (exit status 0). |
+| A6 | Log: watch terminal A and `logs/nova.log` during A2 and A4; keep the activator's klog viewer open. While OrbisLink shows the console it asks the Bridge for its greeting once a minute (`nova_probe`, no login), so `nova.log` also shows a connection from the PC opening and closing each minute: expected. | NOVA's lines (connections, logins, pairing) appear in both, with the client's address and name (redact them). The pairing code appears only in terminal A: **never** in `nova.log` or klog. |
 | A7 | Revoke: read the conformance run's `auth.revoke_self` and `auth.revoke_other_denied` results (section 4, `--revoke-self`); the tool revokes its own device with `auth.devices.revoke`, then tries another device's id. | `auth.revoke_self` passes: the answer `{"revoked": "<device_id>"}` comes first, then that device's connection closes (1008) and its next login is refused (`UNAUTHENTICATED`). `auth.revoke_other_denied` passes: another device needs `ADMIN_OPERATIONS`, never granted on a console. OrbisLink and `nova-watch` have no revoke command; to remove their pairings, stop NOVA and delete `/data/nova/devices.json` (every pairing goes; section 7). OrbisLink's **Forget the pairing** only drops the PC's copy. |
 | A8 | Rest mode and wake: with NOVA running and a client logged in, put the console in rest mode, wait one minute, wake it (controller, or Remote Play wake from OrbisLink). | Not known yet; record what happens. Does 7710 answer after wake (A1)? Does `nova-status` log in? Is terminal A's connection still open? What does a running `nova-watch` print (its state lines show a drop, reconnecting and logging in again)? Any new lines in `nova.log`? If NOVA is gone, send it again: expect the safe-mode line (section 2) and pairings still in place. Remote Play wake never depends on NOVA. |
-| A9 | Beside the activator's services: with its FTP, installer, klog and ELF loader running, use each once (FTP listing, installer status, klog output, loader accepting the ELF in L1) while NOVA runs. | All keep working. NOVA uses only TCP 7710; OrbisLink's defaults for the others are FTP 2121, installer 12800, klog 3232 or 9081, ELF loader 9021 or 9090. NOVA never touches the activator's files. |
+| A9 | Beside the activator's services: with its FTP, installer, klog and ELF loader running, use each once (FTP listing, installer status, klog output, loader accepting the ELF in L1) while NOVA runs. | All keep working. NOVA uses only TCP 7710; OrbisLink's defaults for the others are FTP 2121, installer 12800, klog 3232 or 9081, ELF loader 9021, BIN loader 9090 (PS4). NOVA never touches the activator's files. |
 | A11 | Pairing without the loader's connection: close terminal A (Ctrl-C), then pair twice from OrbisLink or `nova-watch --pair`. If the activator also offers a way to start a payload whose output reaches no PC (autoload, a loader without output), repeat with it. | No code appears anywhere; at the latest the second attempt is refused with `CAPABILITY_UNAVAILABLE` ("standard output is not the loader's connection ..."). The first may still be accepted if NOVA has not yet noticed the closed connection; it then expires unused (its toast may show, A13). klog and `nova.log` never show a code ([SECURITY_THREAT_MODEL.md](SECURITY_THREAT_MODEL.md), L3). |
 | A12 | Session expiry (optional, about 65 minutes): keep a logged-in `nova-watch` running, and a second one started a few minutes later. | After one hour the first one's state lines show a drop, reconnecting and logging in again (the server sent an id-null `SESSION_EXPIRED`, then closed with 1008 `expired`); the second prints `session.ended` for the first one's old `session_id`. |
 | A13 | Pairing toast (v1.1; needs hardware test before release): repeat A2 from the home screen, then during a game; also let one pairing expire (A3). Afterwards open the console's notification list. | A toast `NOVA pairing code: <6 digits> (for '<client>')` with the same code as terminal A, once per pairing, while it is pending. Record whether it shows during a game and whether it stays in the notification list. NOVA keeps answering while the toast shows (no stall). The code is never in `nova.log` or klog. If no toast appears, pairing still works from terminal A. |
@@ -337,3 +344,36 @@ Date:               <YYYY-MM-DD>
   ```sh
   sed -E 's/([0-9]{1,3}\.){3}[0-9]{1,3}/192.0.2.x/g' nova.log > nova-redacted.log
   ```
+
+## 10. Runs so far
+
+### PS4, first run (partial)
+
+```text
+Console:            PS4
+Firmware:           11.00
+Activator:          nexHEN v1.05 (build 63)
+Loader:             network ELF loader (nexHEN's elfldr), port 9021, output forwarded yes
+NOVA-HEN commit:    d0f185ea38c3672b6e89ee11a4ece1f6832e7cde
+ELF:                nova-hen-ps4.elf from the CI artifact, sha256 checked against its .sha256
+Network:            private LAN, console 192.0.2.x, PC 192.0.2.x
+```
+
+| ID | Result | Notes |
+|---|---|---|
+| L1 load | Pass | |
+| L2 banner and log lines | Pass | `ready on platform ps4 (unlisted)`, `listening on 127.0.0.1:7710`, banner; klog: `elfldr_spawn: pid N: ELF loaded and running` |
+| L6 nova.log | Pass | Two lines; the banner is not in the file (expected, L6) |
+| N1–N3 LAN on | Pass | LAN warning, `listening on <console address>:7710` |
+| N4 reachable from the PC | Pass | Through A5 |
+| A5 events | Pass | `nova-watch` (WSL build) paired with the code from the loader's output; `device.connected`, `session.started`, `session.ended` (same `session_id`), `device.disconnected`; `seq` 9, 10, 12, 13 (gaps expected) |
+| A6 code never in nova.log | Pass (nova.log) | Only `pairing started` and `device paired`; klog not checked |
+| Config not JSON | Pass (extra) | `config unreadable; restoring last-good copy`, started with the previous config |
+| Second send, console not restarted | Seen | `previous run did not shut down cleanly: safe mode` (A10 output not recorded) |
+| Clean-up | Done | |
+| L3, L4, L5, N5, conformance, A1–A4, A7–A15 | Not run | A13 (toast) still to check |
+
+An earlier attempt started a second ELF loader beside nexHEN's by mistake
+(see 1.2): it failed with `Error spawning payload` and is not part of this
+run.
+

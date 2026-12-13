@@ -16,8 +16,8 @@ kept separate behind one platform interface. It runs beside the activator's own 
 not instead of them.
 
 What the apps get from it in v1: the console's status and health, live events, the progress of NOVA's own jobs and
-NOVA's own (redacted) log, over an authenticated, paired connection (built and tested on the host; never run on a
-console). Installing packages, files, saves, the kernel log, rest mode and on-screen notices are **not** in v1: for
+NOVA's own (redacted) log, over an authenticated, paired connection (built and tested on the host; one partial PS4 run,
+not yet Device verified). Installing packages, files, saves, the kernel log, rest mode and on-screen notices are **not** in v1: for
 those the apps keep using the activator's own services (installer, FTP, klog) and Remote Play
 ([`docs/COMPATIBILITY_MATRIX.md`](docs/COMPATIBILITY_MATRIX.md)).
 [OrbisLink](https://github.com/NosferatuZodd7/OrbisLink) (desktop) talks to it through its NOVA console provider (in
@@ -34,13 +34,13 @@ builds with `ORBISLINK_WITH_NOVA`, off by default); [OrbisLinkTV](https://github
 | NOVA-SDK conformance checks (pinned SDK commit, see `NOVA_SDK_COMMIT`) | 0 failed (host); counts in [`docs/BASELINE_BUILDS.md`](docs/BASELINE_BUILDS.md) |
 | Random source | Probed at start; without one, pairing and login are refused (fail closed) |
 | PS4 / PS5 payloads (`nova-hen-ps4.elf`, `nova-hen-ps5.elf`), separate backends | Build verified (cross-built with ps4/ps5-payload-sdk); games, plugins, telemetry and capture report Unsupported |
-| Hardware | **Never run on a console** |
+| Hardware | PS4: one partial run (firmware 11.00, nexHEN v1.05): start-up, log, LAN binding, pairing and events seen to work; no conformance run yet, so nothing is Device verified ([`docs/HARDWARE_TEST_PLAN.md`](docs/HARDWARE_TEST_PLAN.md#10-runs-so-far)). PS5: **never run** |
 
 Everything platform-side is **simulated** in the host build (`source/platform/host`, fixtures in `fixtures/host`).
 
 ## Hardware verification
 
-Nothing has run on a PS4 or PS5 yet. [`docs/HARDWARE_TEST_PLAN.md`](docs/HARDWARE_TEST_PLAN.md) is the
+One partial run on a PS4, none on a PS5 (results in the plan's section 10). [`docs/HARDWARE_TEST_PLAN.md`](docs/HARDWARE_TEST_PLAN.md) is the
 step-by-step plan for a real console (loading, LAN binding, conformance from a PC, app checks, a results
 template); a capability becomes Device verified only from its filled-in results.
 
@@ -74,7 +74,7 @@ cmake --build build-ps5          # -> build-ps5/source/platform/ps5/nova-hen-ps5
 
 The same with `ps4` and `PS4_PAYLOAD_SDK`. SDK releases, versions and checksums are in
 [`docs/BASELINE_BUILDS.md`](docs/BASELINE_BUILDS.md). The payload is meant for a console already in homebrew state
-(any activator); it was never run on one. The file names keep the legacy `nova-hen-` prefix. It keeps its data in `/data/nova`, listens on port 7710 on
+(any activator); one partial run on a PS4 so far, none on a PS5. The file names keep the legacy `nova-hen-` prefix. It keeps its data in `/data/nova`, listens on port 7710 on
 `127.0.0.1` unless `bridge.lan_enabled` is set in `/data/nova/config.json`, prints the pairing code on its
 standard output only while that is the loader's connection (otherwise pairing is refused), then also shows it as
 an on-screen toast while that pairing is pending (v1.1, needs hardware test before release), and never grants `MANAGE_PLUGINS` or `ADMIN_OPERATIONS` (there is no console approval prompt).

@@ -51,13 +51,20 @@ CapabilityRegistry::Live live_capabilities(const BridgeDeps& d) {
     CapabilityRegistry::Live live;
     if (d.files) live["files.read"] = [f = d.files] { return f->support(); };
     if (d.klog) live["klog.read"] = [k = d.klog] { return k->support(); };
+    if (d.notify)
+        live["console.notify"] = [n = d.platform.notifier.get()] {
+            return ProviderSupport{n->has_screen(), true,
+                                   {"draft 1.2: not released, needs hardware test",
+                                    "plain toast \"NOVA (<client>): <text>\"; no delivery acknowledgement",
+                                    "at most 3 notices per device in 30 s; one toast at a time"}};
+        };
     return live;
 }
 }  // namespace
 
 Bridge::Bridge(BridgeDeps deps)
     : d_(std::move(deps)),
-      auth_(d_.data_dir + "/devices.json", *d_.platform.notifier, d_.clock, d_.log, d_.config.get().security),
+      auth_(d_.data_dir + "/devices.json", *d_.platform.notifier, d_.clock, d_.log, d_.config.get().security, d_.screen_approval),
       caps_(d_.platform, live_capabilities(d_)),
       broker_(d_.clock),
       started_mono_(d_.clock.mono_ms()) {
@@ -247,6 +254,40 @@ void Bridge::add_notification(const std::string& level, const std::string& title
     if (notes_.size() > kMaxNotifications) notes_.erase(notes_.begin());
 }
 
+// Draft 1.2 (nova-sdk PROTOCOL.md §10.3): params, then at most 3 notices per device in 30 s, then one toast at a
+// time. The text is not logged (it is the app's, and may be personal); its length is.
+json Bridge::console_notify(const RpcContext& ctx, const std::string& text) {
+    auto s = find(ctx.conn_id);
+    if (!s) throw RpcError(ErrorCode::Internal, "session gone");
+    std::string client;
+    {
+        std::lock_guard<std::mutex> lk(s->mu);
+        client = s->client_name;
+    }
+    auto shown = P::notice_text(client, text);
+    if (!shown) throw RpcError(ErrorCode::InvalidRequest, "params.text has nothing displayable");
+    const std::int64_t now = d_.clock.mono_ms();
+    {
+        std::lock_guard<std::mutex> lk(notes_mu_);
+        auto& times = notices_[ctx.device_id];
+        times.erase(std::remove_if(times.begin(), times.end(), [now](std::int64_t t) { return now - t >= 30'000; }), times.end());
+        if (times.size() >= 3)
+            throw RpcError(ErrorCode::RateLimited, "at most 3 notices per device in 30 s", {{"retry_after_ms", times.front() + 30'000 - now}});
+        times.push_back(now);
+    }
+    auto report = [log = &d_.log, id = ctx.device_id](const std::string& outcome) {
+        log->log(LogLevel::Info, "notify", "notice for " + id + ": " + outcome);
+    };
+    if (!d_.platform.notifier->show_notice(*shown, report)) {
+        std::lock_guard<std::mutex> lk(notes_mu_);
+        auto& times = notices_[ctx.device_id];
+        if (!times.empty()) times.pop_back();  // nothing was shown: not counted
+        throw RpcError(ErrorCode::RateLimited, "a notice is still being shown", {{"retry_after_ms", 1000}});
+    }
+    d_.log.log(LogLevel::Info, "notify", "notice from " + ctx.device_id + " (" + std::to_string(P::utf8_length(text)) + " code points)");
+    return json::object();
+}
+
 std::vector<Notification> Bridge::notifications() const {
     std::lock_guard<std::mutex> lk(notes_mu_);
     return notes_;
@@ -311,7 +352,9 @@ P::Response Bridge::handle_auth(Session& s, const P::Request& req) {
             if (!P::is_lower_hex(nonce, 32)) Params::invalid("params.client_nonce must be 32 lowercase hex chars");
             auto r = auth_.pair_begin(s.id, name, *kind, scopes, nonce);
             if (!r) return P::Response::failure(req.id, r.error);
-            return P::Response::success(req.id, {{"pairing_id", r.value->pairing_id}, {"expires_in_ms", r.value->expires_in_ms}});
+            return P::Response::success(req.id, {{"pairing_id", r.value->pairing_id},
+                                                 {"expires_in_ms", r.value->expires_in_ms},
+                                                 {"code_shown_on", r.value->on_screen ? "screen" : "output"}});
         }
         // pair.complete and login count towards the per-address failed-login limit.
         if (std::int64_t wait = login_limiter_.blocked_for(s.remote, now))

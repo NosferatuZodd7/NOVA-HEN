@@ -130,6 +130,12 @@ Outcome<std::unique_ptr<Runtime>> Runtime::create(Platform platform, RuntimeOpti
                             dir,          r.opts_.lan_enabled.value_or(cfg.bridge.lan_enabled)};
     deps.files = r.files_.get();
     deps.klog = r.klog_.get();
+    const Config::Features features = r.opts_.features.value_or(cfg.features);
+    deps.notify = features.notify;
+    deps.screen_approval = features.screen_approval;
+    if (features.notify || features.screen_approval)
+        r.log_->log(LogLevel::Warn, "config", std::string("draft 1.2 features on (not hardware tested):") +
+                                                  (features.notify ? " notify" : "") + (features.screen_approval ? " screen_approval" : ""));
     r.bridge_ = std::make_unique<bridge::Bridge>(deps);
     Status s = r.bridge_->init();
     if (!s) return R::from(s);

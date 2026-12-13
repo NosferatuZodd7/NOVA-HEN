@@ -557,4 +557,87 @@ TEST(pairing_toast_on_the_host_without_a_toast_reports_unsupported) {
     CHECK(!asked);
 }
 
+// Draft 1.2 console.notify (nova-sdk PROTOCOL.md §10.3): off unless config features.notify; then a prefixed, cleaned
+// text on the screen, at most 3 per device in 30 s, never logged. Host only; the console toast is build verified.
+TEST(console_notify_is_off_by_default) {
+    nht::Env env;
+    REQUIRE(env.rt != nullptr);
+    TestClient c(env.bridge());
+    auto cred = c.pair(env, "desktop", {"READ_SYSTEM", "NOTIFY_CONSOLE"});
+    REQUIRE(cred.has_value());
+    REQUIRE(TestClient::code_of(c.login(*cred)) == "OK");
+    CHECK_EQ(TestClient::code_of(c.call("console.notify", {{"text", "hi"}})), "CAPABILITY_UNSUPPORTED");
+    CHECK(env.screen.empty());
+}
+
+TEST(console_notify_shows_clean_prefixed_text_and_is_rate_limited) {
+    Config::Features f;
+    f.notify = true;
+    nht::Env env(nht::fixture_path(), -1, f);
+    REQUIRE(env.rt != nullptr);
+    TestClient plain(env.bridge(), "192.0.2.50");
+    auto no_scope = plain.pair(env, "desktop");
+    REQUIRE(no_scope.has_value());
+    REQUIRE(TestClient::code_of(plain.login(*no_scope)) == "OK");
+    CHECK_EQ(TestClient::code_of(plain.call("console.notify", {{"text", "hi"}})), "PERMISSION_DENIED");
+    TestClient c(env.bridge());
+    auto cred = c.pair(env, "tv", {"READ_SYSTEM", "NOTIFY_CONSOLE"});
+    REQUIRE(cred.has_value());
+    CHECK(std::find(c.granted.begin(), c.granted.end(), "NOTIFY_CONSOLE") != c.granted.end());
+    REQUIRE(TestClient::code_of(c.login(*cred)) == "OK");
+    for (const json& bad : {json{{"text", ""}}, json{{"text", 5}}, json{{"text", std::string(121, 'x')}}, json{{"text", "\x07\n  "}}})
+        CHECK_EQ(TestClient::code_of(c.call("console.notify", bad)), "INVALID_REQUEST");
+    CHECK(env.screen.empty());
+    CHECK_EQ(TestClient::code_of(c.call("console.notify", {{"text", " Transfer\n done\xe2\x80\xae "}})), "OK");
+    REQUIRE(env.screen.size() == 1);
+    CHECK_EQ(env.screen[0], "NOVA (test-client): Transfer done");
+    CHECK_EQ(TestClient::code_of(c.call("console.notify", {{"text", "two"}})), "OK");
+    CHECK_EQ(TestClient::code_of(c.call("console.notify", {{"text", "three"}})), "OK");
+    auto r = c.call("console.notify", {{"text", "four"}});
+    CHECK_EQ(TestClient::code_of(r), "RATE_LIMITED");
+    CHECK(r["error"]["details"]["retry_after_ms"].get<int>() > 0);
+    CHECK_EQ(env.screen.size(), 3u);
+    env.clock.advance(30'000);
+    CHECK_EQ(TestClient::code_of(c.call("console.notify", {{"text", "five"}})), "OK");
+    for (const auto& rec : env.rt->log().recent(0, 100000, LogLevel::Trace)) CHECK(rec.message.find("Transfer") == std::string::npos);
+    auto caps = c.call("system.getCapabilities");
+    bool found = false;
+    for (const auto& cap : caps["result"]["capabilities"])
+        if (cap["id"] == "console.notify") found = cap["supported"] == true && cap["version"] == "1.2" && cap["granted"] == true;
+    CHECK(found);
+}
+
+// Draft 1.2 approval by on-screen code (§10.4): with features.screen_approval a privileged request gets its code on
+// the screen only, and entering it grants the privileged scopes; otherwise nothing changes.
+TEST(screen_approval_grants_privileged_scopes_only_through_the_screen) {
+    {
+        nht::Env env;  // off: the code goes to the output, privileged scopes are not granted
+        REQUIRE(env.rt != nullptr);
+        TestClient c(env.bridge());
+        auto r = c.call("auth.pair.begin", {{"client_name", "x"}, {"client_kind", "desktop"}, {"requested_scopes", {"ADMIN_OPERATIONS"}},
+                                            {"client_nonce", P::generate_nonce()}});
+        CHECK_EQ(r["result"]["code_shown_on"], "output");
+        CHECK(env.screen.empty() && !env.last_code.empty());
+    }
+    Config::Features f;
+    f.screen_approval = true;
+    nht::Env env(nht::fixture_path(), -1, f);
+    REQUIRE(env.rt != nullptr);
+    TestClient c(env.bridge());
+    auto cred = c.pair(env, "desktop", {"READ_SYSTEM", "ADMIN_OPERATIONS", "READ_KERNEL_LOG"});
+    REQUIRE(cred.has_value());
+    CHECK(env.last_code.empty());  // never on the output channel
+    REQUIRE(env.screen.size() == 1);
+    CHECK(env.screen[0].find("ADMIN_OPERATIONS, READ_KERNEL_LOG") != std::string::npos);
+    CHECK(std::find(c.granted.begin(), c.granted.end(), "ADMIN_OPERATIONS") != c.granted.end());
+    CHECK(std::find(c.granted.begin(), c.granted.end(), "READ_KERNEL_LOG") != c.granted.end());
+    for (const auto& rec : env.rt->log().recent(0, 100000, LogLevel::Trace)) CHECK(rec.message.find(env.last_screen_code) == std::string::npos);
+    // Without a privileged scope the output channel is used as before.
+    TestClient d(env.bridge(), "192.0.2.51");
+    auto r = d.call("auth.pair.begin", {{"client_name", "y"}, {"client_kind", "tv"}, {"requested_scopes", json::array()},
+                                        {"client_nonce", P::generate_nonce()}});
+    CHECK_EQ(r["result"]["code_shown_on"], "output");
+    CHECK(!env.last_code.empty() && env.screen.size() == 1);
+}
+
 NHT_MAIN()

@@ -62,6 +62,8 @@ struct BridgeDeps {
     bool lan_enabled = false;  // effective value (config or command line)
     FilesService* files = nullptr;  // draft 1.2; null: files.read unsupported
     KlogRelay* klog = nullptr;      // draft 1.2; null: klog.read unsupported
+    bool notify = false;            // draft 1.2 console.notify (config features.notify)
+    bool screen_approval = false;   // draft 1.2 approval by on-screen code (config features.screen_approval)
 };
 
 struct Notification {
@@ -105,6 +107,7 @@ private:
     void close_device(const std::string& device_id);  // id-null UNAUTHENTICATED, then 1008 "revoked"
     void end_expired(Session& s, const std::optional<std::string>& request_id);  // §4.3, without s.mu held
     void add_notification(const std::string& level, const std::string& title, const std::string& message);
+    nlohmann::json console_notify(const RpcContext& ctx, const std::string& text);  // draft 1.2 §10.3
 
     BridgeDeps d_;
     AuthManager auth_;
@@ -121,6 +124,7 @@ private:
     mutable std::mutex notes_mu_;
     std::vector<Notification> notes_;
     std::uint64_t next_note_ = 1;
+    std::map<std::string, std::vector<std::int64_t>> notices_;  // device id -> console.notify times (mono ms), guarded by notes_mu_
     std::atomic<bool> rng_ok_{false};
 };
 

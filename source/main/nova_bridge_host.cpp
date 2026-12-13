@@ -21,7 +21,7 @@ void usage() {
     std::puts(
         "usage: nova-bridge-host [--port N] [--data-dir DIR] [--lan] [--fixtures FILE]\n"
         "                        [--approve-elevated] [--session-ttl-ms N] [--files-dir DIR]\n"
-        "                        [--klog-port N] [--verbose]\n"
+        "                        [--klog-port N] [--notify] [--screen-approval] [--verbose]\n"
         "  --port N            TCP port (default from config, 7710; 0 = ephemeral)\n"
         "  --data-dir DIR      NOVA data directory (default ./nova-data)\n"
         "  --lan               listen on the LAN address from config instead of 127.0.0.1\n"
@@ -33,6 +33,10 @@ void usage() {
         "                      default: DATA_DIR-sim-files)\n"
         "  --klog-port N       port of a klog service on 127.0.0.1 to relay (draft 1.2; host\n"
         "                      tests only, READ_KERNEL_LOG needs --approve-elevated)\n"
+        "  --notify            draft 1.2 console.notify on (features.notify); notices are\n"
+        "                      printed as SIMULATED SCREEN lines\n"
+        "  --screen-approval   draft 1.2 approval by a code on the (simulated) screen only\n"
+        "                      (features.screen_approval)\n"
         "  --session-ttl-ms N  session lifetime in ms (tests only, e.g. conformance session.expiry)\n"
         "  --verbose           echo logs to stderr\n"
         "The pairing code is printed to stdout. Everything platform-side is simulated.");
@@ -83,6 +87,9 @@ int main(int argc, char** argv) {
             ho.klog_port = static_cast<int>(p);
         } else if (a == "--approve-elevated") {
             approve = true;
+        } else if (a == "--notify" || a == "--screen-approval") {
+            if (!ro.features) ro.features = Config::Features{};
+            (a == "--notify" ? ro.features->notify : ro.features->screen_approval) = true;
         } else if (a == "--session-ttl-ms") {
             const std::string v = next();
             char* end = nullptr;
@@ -106,6 +113,7 @@ int main(int argc, char** argv) {
     ho.on_pairing_code = [](const std::string& client, const std::string& code) {
         std::cout << "PAIRING CODE for '" << client << "': " << code << std::endl;
     };
+    ho.on_screen = [](const std::string& line) { std::cout << "SIMULATED SCREEN: " << line << std::endl; };
     if (approve)
         ho.approve_elevated = [](const std::string& client, const std::vector<std::string>&) {
             std::cout << "SIMULATED console approval of elevated scopes for '" << client << "'" << std::endl;

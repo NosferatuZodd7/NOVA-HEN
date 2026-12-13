@@ -9,6 +9,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -70,9 +71,12 @@ struct Env {
     std::vector<std::function<bool()>> toasts;  // one entry per on-screen toast requested; each is its still_pending
     std::vector<std::function<void(const std::string&)>> toast_reports;  // and its outcome callback
     bool approve = false;
+    std::vector<std::string> screen;  // draft 1.2: lines shown on the simulated console screen
+    std::string last_screen_code;     // the code of the last "... PAIRING CODE <6 digits>" screen line
     std::unique_ptr<nova::hen::Runtime> rt;
 
-    explicit Env(std::string fixture = fixture_path(), int klog_port = -1) {
+    explicit Env(std::string fixture = fixture_path(), int klog_port = -1,
+                 std::optional<nova::hen::Config::Features> features = std::nullopt) {
         using namespace nova::hen;
         host::HostOptions ho;
         ho.fixture_path = std::move(fixture);
@@ -89,8 +93,13 @@ struct Env {
             toast_reports.push_back(std::move(report));
         };
         ho.approve_elevated = [this](const std::string&, const std::vector<std::string>&) { return approve; };
+        ho.on_screen = [this](const std::string& line) {
+            screen.push_back(line);
+            if (line.size() > 6 && line.find("PAIRING CODE ") == line.size() - 19) last_screen_code = line.substr(line.size() - 6);
+        };
         auto p = host::make_host_platform(ho);
         RuntimeOptions ro;
+        ro.features = features;
         ro.data_dir = dir.path;
         ro.clock = &clock;
         auto r = Runtime::create(std::move(p.value()), ro);
@@ -141,7 +150,8 @@ public:
                                           {"requested_scopes", scopes}, {"client_nonce", nonce}});
         if (code_of(b) != "OK") return std::nullopt;
         std::string pid = b["result"]["pairing_id"];
-        json c = call("auth.pair.complete", {{"pairing_id", pid}, {"proof", nova::protocol::pairing_proof(env.last_code, pid, nonce)}});
+        const std::string& code = b["result"].value("code_shown_on", "") == "screen" ? env.last_screen_code : env.last_code;
+        json c = call("auth.pair.complete", {{"pairing_id", pid}, {"proof", nova::protocol::pairing_proof(code, pid, nonce)}});
         if (code_of(c) != "OK") return std::nullopt;
         granted = c["result"]["granted_scopes"];
         return Credentials{c["result"]["device_id"], c["result"]["device_secret"]};

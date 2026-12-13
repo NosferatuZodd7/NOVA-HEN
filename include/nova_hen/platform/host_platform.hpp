@@ -23,6 +23,9 @@ struct HostOptions {
     std::function<void(const std::string& client_name, const std::string& code, std::function<bool()> still_pending,
                        std::function<void(const std::string& outcome)> report)>
         on_pairing_toast;
+    // Draft 1.2: the simulated console screen for notices and on-screen approval codes (one line each; a code
+    // line ends in "PAIRING CODE <6 digits>"). Default: none (no screen).
+    std::function<void(const std::string& line)> on_screen;
     // Simulated console approval for MANAGE_PLUGINS / ADMIN_OPERATIONS. Default: deny.
     std::function<bool(const std::string& client_name, const std::vector<std::string>& scopes)> approve_elevated;
 };

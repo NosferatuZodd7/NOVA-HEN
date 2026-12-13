@@ -59,6 +59,7 @@ struct AuthResult {
 struct PairBegin {
     std::string pairing_id;
     std::int64_t expires_in_ms = 0;
+    bool on_screen = false;  // draft 1.2 §10.4: the code went to the screen only (code_shown_on "screen")
 };
 struct PairComplete {
     std::string device_id;
@@ -77,7 +78,7 @@ struct LoginOk {
 class AuthManager {
 public:
     AuthManager(std::string devices_path, INotifier& notifier, const IClock& clock, Logger& log,
-                Config::Security limits);
+                Config::Security limits, bool screen_approval = false);
     ~AuthManager();
     Status load();  // device registry
 
@@ -106,6 +107,7 @@ private:
         std::uint64_t conn_id = 0;
         std::int64_t expires_mono = 0;
         int attempts = 0;
+        bool on_screen = false;  // the code is the console-side approval of the privileged scopes requested
         std::shared_ptr<std::atomic<bool>> open;  // read by the on-screen toast; false once dropped
     };
     // The toast reports its outcome from its own thread, which can outlive this object: it logs only through this,
@@ -122,6 +124,7 @@ private:
     const IClock& clock_;
     Logger& log_;
     Config::Security limits_;
+    bool screen_approval_;  // draft 1.2 §10.4 (config features.screen_approval and a screen)
 #ifdef NOVA_HEN_HOST_ONLY
     std::int64_t session_ttl_ms_override_ = 0;
 #endif

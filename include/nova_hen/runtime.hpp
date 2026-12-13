@@ -18,6 +18,7 @@ struct RuntimeOptions {
     std::string data_dir;                // NOVA-owned directory; nothing outside it is written
     std::optional<int> port;             // overrides config (not persisted)
     std::optional<bool> lan_enabled;     // overrides config (not persisted)
+    std::optional<Config::Features> features;  // overrides config `features` (host tests; not persisted)
     bool echo_logs = false;
     const IClock* clock = nullptr;       // default: system clock
 };

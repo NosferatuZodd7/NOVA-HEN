@@ -39,6 +39,11 @@ struct Config {
     struct Telemetry {
         int poll_interval_ms = 1000;
     } telemetry;
+    // Draft 1.2 functions (nova-sdk PROTOCOL.md §10), each off until set here: none has passed a hardware test.
+    struct Features {
+        bool notify = false;           // console.notify (§10.3)
+        bool screen_approval = false;  // privileged scopes approved by a code shown on the screen only (§10.4)
+    } features;
 
     // Address the Bridge binds to: loopback unless LAN access was opted in.
     std::string bind_address() const { return bridge.lan_enabled ? bridge.lan_bind_address : "127.0.0.1"; }

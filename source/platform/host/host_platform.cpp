@@ -327,7 +327,8 @@ private:
 
 class HostNotifier final : public INotifier {
 public:
-    explicit HostNotifier(const HostOptions& o) : show_(o.on_pairing_code), toast_(o.on_pairing_toast), approve_(o.approve_elevated) {}
+    explicit HostNotifier(const HostOptions& o)
+        : show_(o.on_pairing_code), toast_(o.on_pairing_toast), approve_(o.approve_elevated), screen_(o.on_screen) {}
     Status show_pairing_code(const std::string& client, const std::string& code) override {
         if (!show_) return Status::unavailable("no pairing display configured");
         show_(client, code);
@@ -342,11 +343,28 @@ public:
         if (!toast_) return INotifier::toast_pairing_code(client, code, std::move(still_pending), std::move(report));
         toast_(client, code, std::move(still_pending), std::move(report));
     }
+    bool has_screen() const override { return static_cast<bool>(screen_); }
+    bool show_notice(const std::string& text, std::function<void(const std::string&)> report) override {
+        if (!screen_) return INotifier::show_notice(text, std::move(report));
+        screen_(text);
+        report("shown on the simulated screen");
+        return true;
+    }
+    bool show_code_on_screen(const std::string& client, const std::string& code, const std::vector<std::string>& scopes,
+                             std::function<bool()> still_pending, std::function<void(const std::string&)> report) override {
+        if (!screen_) return INotifier::show_code_on_screen(client, code, scopes, std::move(still_pending), std::move(report));
+        std::string asked;
+        for (const auto& s : scopes) asked += (asked.empty() ? "" : ", ") + s;
+        if (still_pending()) screen_("approve " + asked + " for '" + client + "': PAIRING CODE " + code);
+        report("shown on the simulated screen");
+        return true;
+    }
 
 private:
     std::function<void(const std::string&, const std::string&)> show_;
     std::function<void(const std::string&, const std::string&, std::function<bool()>, std::function<void(const std::string&)>)> toast_;
     std::function<bool(const std::string&, const std::vector<std::string>&)> approve_;
+    std::function<void(const std::string&)> screen_;
 };
 
 const SystemClock& system_clock() {

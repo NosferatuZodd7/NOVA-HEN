@@ -205,6 +205,18 @@ public:
                             std::function<void(const std::string&)> report) override {
         toast_.post("NOVA pairing code: " + code + " (for '" + client + "')", std::move(still_pending), std::move(report));
     }
+    // Draft 1.2, off unless config `features` turns them on; the same single toast slot as the pairing toast.
+    bool has_screen() const override { return true; }
+    bool show_notice(const std::string& text, std::function<void(const std::string&)> report) override {
+        return toast_.post(text, [] { return true; }, std::move(report));
+    }
+    bool show_code_on_screen(const std::string& client, const std::string& code, const std::vector<std::string>& scopes,
+                             std::function<bool()> still_pending, std::function<void(const std::string&)> report) override {
+        std::string asked;
+        for (const auto& s : scopes) asked += (asked.empty() ? "" : ", ") + s;
+        return toast_.post("NOVA pairing code: " + code + " (for '" + client + "'; approves " + asked + ")", std::move(still_pending),
+                           std::move(report));
+    }
 
 private:
     PairingToast toast_{[](const std::string& text) {

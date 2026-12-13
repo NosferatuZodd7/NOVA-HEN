@@ -5,6 +5,18 @@ protocol version.
 
 ## Unreleased
 
+- Draft 1.2 console notices and approval by on-screen code (NOVA-SDK PROTOCOL.md §10.3, §10.4; pin moved from
+  `127d6fb` to `ffa5109`, which adds them). Both are **off** unless `config.json` turns them on in the new
+  `features` section (`notify`, `screen_approval`; profiles cannot set it), and the start-up log warns when one
+  is on. `console.notify {text}` (scope `NOTIFY_CONSOLE`, opt-in) shows `NOVA (<client>): <text>`, display-safe,
+  1..120 code points, at most 3 per device in 30 s and one toast at a time (`RATE_LIMITED`); the text is never
+  logged. With `screen_approval`, a pairing that requests a privileged scope shows its code only as a toast (never
+  on stdout), says `code_shown_on: "screen"`, and entering it grants the privileged scopes requested; without a
+  screen the pairing is refused (`CAPABILITY_UNAVAILABLE`). PS4/PS5 use the existing pairing-toast call and its
+  single slot. Host: `nova-bridge-host --notify --screen-approval` (screen lines printed as `SIMULATED SCREEN`).
+  New tests `console_notify_is_off_by_default`, `console_notify_shows_clean_prefixed_text_and_is_rate_limited`,
+  `screen_approval_grants_privileged_scopes_only_through_the_screen`; CI runs conformance a second time with both
+  features on. HARDWARE_TEST_PLAN.md A16, A17. **Build verified and host tests only**: never shown on a console.
 - `nova-conformance.exe` for the hardware test on Windows (no WSL): the `nova-watch-windows` CI job also builds
   NOVA-SDK's `nova-conformance` at the pinned commit with the static C runtime, runs it against the mock Bridge
   with `--limits --revoke-self` (every check must pass or skip), and uploads it with its `.sha256` as the

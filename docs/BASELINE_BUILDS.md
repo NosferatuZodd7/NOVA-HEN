@@ -45,7 +45,7 @@ runner's default compiler.
 
 NOVA-SDK's black-box conformance tool, against the simulated host Bridge
 (NOVA-SDK v1 freeze candidate 2 plus draft 1.2, `4480563`, the commit
-`NOVA_SDK_COMMIT` in `CMakeLists.txt` pinned then; now `127d6fb`):
+`NOVA_SDK_COMMIT` in `CMakeLists.txt` pinned then; now `ffa5109`):
 
 ```sh
 python3 ../nova-sdk/conformance/run_with_bridge.py --conformance /path/to/nova-conformance \
@@ -89,6 +89,20 @@ code imports `lstat`, `realpath`, `open`, `opendir`, `readdir`, `closedir`,
 `fstat`, `connect`, `poll`, `recv`, all declared in the SDKs' public headers
 (`dirfd` is a macro in the PS4 headers and a declared function in the PS5
 ones). Build verified only; **needs hardware test**.
+
+### Draft 1.2 console notices and on-screen approval (NOVA-SDK `ffa5109`)
+
+Conformance (`--limits --revoke-self`, `nova-bridge-host --port 0`), NOVA-SDK `ffa5109`:
+
+| Host Bridge options | Result |
+|---|---|
+| built-in fixture (draft 1.2 features off) | 81 passed, 0 failed, 8 skipped |
+| `--fixtures fixtures/host/default.json` | 91 passed, 0 failed, 7 skipped |
+| same, `--notify --screen-approval` | 97 passed, 0 failed, 4 skipped (`approval.*` and `notify.*` all pass) |
+
+The skips without the features include `notify.granted` (capability
+unsupported) and `approval.screen_grants` (no code on the screen). Host tests:
+10/10 with GCC; console payloads build in CI. Build verified only.
 
 ## Console payloads (cross-build only)
 

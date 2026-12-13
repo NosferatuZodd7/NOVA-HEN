@@ -41,7 +41,8 @@ to widen them.
 5. **Someone with the console or the loading PC in hand**: sees the pairing
    code in the loader's terminal on the PC; can reset all pairings through the
    activator's file access. There is no approval prompt on the consoles, so
-   privileged scopes are never granted there.
+   privileged scopes are never granted there, unless the draft 1.2
+   `features.screen_approval` is turned on (below).
 6. **Network file access**: an activator's FTP server or another LAN file
    service that can read `/data/nova` (L5).
 
@@ -190,5 +191,17 @@ directory a default FTP server does not serve. Guidance: do not run an open FTP
 - Draft 1.2 klog: kernel-log lines can contain addresses and other system
   details. This is why the scope is privileged; it must not be made grantable
   on a console without an approval route (CAPABILITY_FEASIBILITY.md §5.4 (a)).
+- Draft 1.2 approval by on-screen code (`features.screen_approval`, off by
+  default, not hardware tested): the route above. A pairing that asks for a
+  privileged scope shows its code only on the TV, so reading the loader's
+  output is no longer enough; but anyone who sees the TV (in the room, Remote
+  Play viewers, a broadcast) can read it while it is pending, and a toast that
+  does not show makes approval fail closed. Turn it on only for the test or
+  when that trade-off is accepted.
+- Draft 1.2 `console.notify` (`features.notify`, off by default): a client
+  with `NOTIFY_CONSOLE` can put short text on the TV. It is always prefixed
+  `NOVA (<client>):`, display-safe, at most 120 code points and 3 notices per
+  device in 30 s, so it cannot pass for a system message or the pairing
+  toast; its text is not logged.
 - Nothing has been tested on a console; console-specific behaviour (file
   permissions, socket limits, notification delivery) is unverified.

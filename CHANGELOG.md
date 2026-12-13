@@ -12,7 +12,9 @@ protocol version.
   Limit: a jump of the console's clock by more than 60 s between two starts in the same boot (date changed by
   hand, network time correction, or time in rest mode if the monotonic clock pauses there) makes an unclean end
   look like a restart, so no safe mode; on the consoles that only matters for plugin autoload, which is Unsupported.
-  **Build verified and automated tests only; needs hardware test.** Tests: `recovery_marker_from_an_earlier_boot_is_a_restart_not_a_crash`,
+  Hardware: PS4 (firmware 11.00, nexHEN v1.05), start after a real restart passed (info line, no safe mode); a
+  crash within one boot, a clock jump and rest mode not yet tested. The first start after an older version still
+  shows safe mode (older marker). Tests: `recovery_marker_from_an_earlier_boot_is_a_restart_not_a_crash`,
   `recovery_marker_of_an_older_version_still_means_unclean`.
 - Release workflow (`.github/workflows/release.yml`, `tools/release/make-release.sh`): from a tag
   `v<version>[-suffix]`, runs the CI and assembles both ELFs with their `.sha256`, the licences, the third-party

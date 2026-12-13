@@ -154,9 +154,10 @@ Files NOVA writes, all under `/data/nova` (some appear only once used):
 - After a restart or power cycle of the console the next start logs
   `previous run ended with a restart of the machine` instead, with no safe
   mode: `/data/nova/.running` records when the console started, and a marker
-  from an earlier start is not a crash (build verified and automated tests
-  only, not yet checked on hardware; the PS4 run in section 10 predates it and
-  showed safe mode on every start). A jump of the console's clock by more than
+  from an earlier start is not a crash (PS4: passed after a real restart,
+  section 10; a crash within one boot, a clock jump and rest mode not yet
+  checked on hardware). The first start of this version after an older one
+  still shows safe mode: the older marker has no start time. A jump of the console's clock by more than
   60 s between two starts in the same boot (date changed by hand, network
   time correction, time in rest mode) makes an unclean end look like a
   restart: no safe mode then.
@@ -386,3 +387,17 @@ An earlier attempt started a second ELF loader beside nexHEN's by mistake
 (see 1.2): it failed with `Error spawning payload` and is not part of this
 run.
 
+### PS4, `.running` after a restart
+
+Same console, firmware and activator as above. NOVA-HEN commit
+`0b19a09a78547ae107ca9a5513a1b605b203e848`, `nova-hen-ps4.elf` from its CI
+artifact (sha256
+`c3054da87ca8374702b343ee7eaf85de226bf202a953858f6aae0f53121a171d`, checked against its `.sha256`).
+
+| Check | Result | Notes |
+|---|---|---|
+| First send of this version after the older one | As documented | Safe mode: the older marker has no start time |
+| Start after a real restart of the console | Pass | `info [recovery] previous run ended with a restart of the machine`, no safe mode |
+| Crash within the same boot | Not run | Expected: safe mode |
+| Console clock jump of more than 60 s within one boot | Not run | Expected: no safe mode (documented limit) |
+| Rest mode | Not run | |

@@ -203,6 +203,11 @@ directory a default FTP server does not serve. Guidance: do not run an open FTP
   `NOVA (<client>):`, display-safe, at most 120 code points and 3 notices per
   device in 30 s, so it cannot pass for a system message or the pairing
   toast; its text is not logged.
+- Draft 1.2 `klog.read` (`READ_KERNEL_LOG`, privileged): the relay redacts
+  each line (v1, as for `discovery.probe`) before it is kept, so the ring never
+  holds an unredacted line; at most 2000 lines, one reconnect attempt every
+  5 s. The content is still system-wide and the rule is a floor, so the scope
+  stays privileged.
 - Draft 1.2 `discovery.probe` (`features.discovery`, off by default on a
   console): a client with the opt-in `READ_DISCOVERY` reads a fixed list of
   14 values (nine sysctl values by MIB, firmware, temperatures, whether a

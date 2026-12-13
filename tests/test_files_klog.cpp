@@ -374,7 +374,7 @@ TEST(files_check_order_and_scopes) {
 
 TEST(klog_ring_overflow_and_cursors) {
     std::string text;
-    for (int i = 0; i < 5; ++i) text += "line " + std::to_string(i) + "\r\n";
+    for (int i = 0; i < 5; ++i) text += "line " + std::to_string(i) + (i == 4 ? " from 192.0.2.9" : "") + "\r\n";
     text += std::string("bad \xff\xfe utf8 \x01 ctrl\n") + std::string(600, 'x') + "\npartial";
     FakeKlogService svc(text);
     REQUIRE(svc.port != 0);
@@ -388,10 +388,11 @@ TEST(klog_ring_overflow_and_cursors) {
     CHECK_EQ(r["lost"], 3);  // 7 complete lines, 4 kept; "partial" has no line break yet
     REQUIRE(r["items"].size() == 4);
     CHECK_EQ(r["items"][0]["text"], "line 3");
-    CHECK_EQ(r["items"][1]["text"], "line 4");
+    CHECK_EQ(r["items"][1]["text"], "line 4 from <ipv4>");  // redaction v1 before the line is kept
+    CHECK_EQ(r["redaction"], "v1");
     const std::string bad = r["items"][2]["text"];
     CHECK(bad.find("bad ?? utf8") == 0 && bad.find('\x01') == std::string::npos);
-    CHECK_EQ(r["items"][3]["text"].get<std::string>().size(), 512u);
+    CHECK_EQ(r["items"][3]["text"].get<std::string>().size(), 256u);  // cut to 512 bytes, then to 256 by redaction
     const std::string next = r["next_cursor"];
     // From the cursor: nothing new, nothing lost; the same cursor again.
     auto at = k.parse_cursor(next);

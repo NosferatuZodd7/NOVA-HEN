@@ -5,6 +5,11 @@ protocol version.
 
 ## Unreleased
 
+- Draft 1.2 klog relay aligned with NOVA-SDK PROTOCOL.md §10.2 (pin moved from `1638dfa` to `843ce4f`): each line
+  is made valid UTF-8, cut to 4096 bytes and redacted (v1, `nova::protocol::redact_log_line`) before it enters the
+  ring, so no unredacted line is ever held; `klog.read` says `redaction: "v1"`. Limits unchanged: 2000 lines,
+  pages under 256 KiB, a reconnect attempt every 5 s. `READ_KERNEL_LOG` stays privileged. HARDWARE_TEST_PLAN.md
+  A15 extended. **Build verified and host tests only.**
 - No `std::regex` left in the runtime: the log redaction (`redact()`, run on text that holds client-chosen
   names) and the update manifest's version check are plain scanners with the same results (checked locally
   against the old expressions on 300 000 random inputs each). A backtracking engine is a time and stack risk on

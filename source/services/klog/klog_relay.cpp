@@ -18,8 +18,9 @@ namespace nova::hen {
 
 namespace {
 
-// Valid UTF-8 (each bad byte becomes '?'), then display-safe (PROTOCOL.md §4.2), then cut to `max` bytes
-// at a character boundary. Kernel output is untrusted bytes; JSON needs valid UTF-8.
+// Valid UTF-8 (each bad byte becomes '?'; kernel output is untrusted bytes), cut to `max` bytes at a character
+// boundary, then redaction v1 (nova-sdk PROTOCOL.md §10.2, §10.5): display-safe, tags for accounts, addresses,
+// paths, long hex runs and serial-like words, at most 256 code points; over 1024 code points it is "<withheld>".
 std::string clean(const std::string& raw, std::size_t max) {
     std::string utf8;
     for (std::size_t i = 0; i < raw.size();) {
@@ -33,13 +34,12 @@ std::string clean(const std::string& raw, std::size_t max) {
             ++i;
         }
     }
-    std::string out = nova::protocol::display_safe(utf8);
-    if (out.size() > max) {
+    if (utf8.size() > max) {
         std::size_t cut = max;
-        while (cut > 0 && (static_cast<unsigned char>(out[cut]) & 0xC0) == 0x80) --cut;
-        out.resize(cut);
+        while (cut > 0 && (static_cast<unsigned char>(utf8[cut]) & 0xC0) == 0x80) --cut;
+        utf8.resize(cut);
     }
-    return out;
+    return nova::protocol::redact_log_line(utf8);
 }
 
 constexpr std::size_t kPageBudget = 200 * 1024;  // a page stays under the 256 KiB message limit
@@ -163,7 +163,7 @@ Outcome<json> KlogRelay::read(std::optional<std::uint64_t> from, std::size_t lim
         items.push_back({{"ts", iso8601(ring_[i].ts_ms)}, {"text", ring_[i].text}});
         ++at;
     }
-    return Outcome<json>::ok({{"items", items}, {"next_cursor", run_id_ + "." + std::to_string(at)}, {"lost", lost}});
+    return Outcome<json>::ok({{"items", items}, {"next_cursor", run_id_ + "." + std::to_string(at)}, {"lost", lost}, {"redaction", "v1"}});
 }
 
 }  // namespace nova::hen

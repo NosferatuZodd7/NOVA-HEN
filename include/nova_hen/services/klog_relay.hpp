@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Draft 1.2 (nova-sdk PROTOCOL.md §10.2; not released, needs hardware test): a TCP client of the
-// activator's klog service on 127.0.0.1 feeding a bounded ring of lines. It never opens the kernel log
+// activator's klog service on 127.0.0.1 feeding a bounded ring of lines, each redacted (v1) before it is kept. It never opens the kernel log
 // device, so it takes no lines away from the user's own tools. It starts on the first klog.read that
 // passed the scope check, so on a console, where READ_KERNEL_LOG is never granted today, it never runs.
 #pragma once
@@ -22,7 +22,7 @@ class KlogRelay {
 public:
     struct Options {
         std::size_t capacity = 2000;  // lines kept; the oldest are dropped (and counted as lost)
-        std::size_t max_line = 512;   // bytes per line after cleaning: 200 lines stay well under 256 KiB
+        std::size_t max_line = 4096;  // bytes of a line kept before redaction (which leaves at most 256 code points)
         std::int64_t retry_ms = 5000;  // reconnect interval while the service is off
     };
     // `provider` may be null (unsupported).

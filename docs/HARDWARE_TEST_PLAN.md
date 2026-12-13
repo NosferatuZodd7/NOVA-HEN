@@ -145,12 +145,21 @@ Files NOVA writes, all under `/data/nova` (some appear only once used):
   function that ends a payload process, use it and note what it says it sends.
   Otherwise reboot or power off the console: the payload is not installed and
   starts again only when sent again.
-- After any unclean end (kill without the signals above, reboot, crash, rest
-  mode that ends the process) the next start logs
+- After an unclean end within the same boot of the console (kill without the
+  signals above, crash, a second copy while one runs) the next start logs
   `previous run did not shut down cleanly: safe mode`, and `system.getHealth`
   reports `recovery` degraded. That is expected, not a failure. On the
   consoles it only skips plugin autoload, which is Unsupported there anyway,
   and it clears after a clean stop.
+- After a restart or power cycle of the console the next start logs
+  `previous run ended with a restart of the machine` instead, with no safe
+  mode: `/data/nova/.running` records when the console started, and a marker
+  from an earlier start is not a crash (build verified and automated tests
+  only, not yet checked on hardware; the PS4 run in section 10 predates it and
+  showed safe mode on every start). A jump of the console's clock by more than
+  60 s between two starts in the same boot (date changed by hand, network
+  time correction, time in rest mode) makes an unclean end look like a
+  restart: no safe mode then.
 
 ### If it crashes or the console hangs
 

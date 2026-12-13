@@ -31,8 +31,11 @@ Outcome<std::unique_ptr<Runtime>> Runtime::create(Platform platform, RuntimeOpti
     r.log_ = std::make_unique<Logger>(lo, *r.clock_);
 
     // Recovery first: an unclean previous run puts NOVA in safe mode (no plugin autoload).
-    r.recovery_ = std::make_unique<RecoveryService>(dir, *r.platform_.recovery);
-    if (r.recovery_->begin_run()) r.log_->log(LogLevel::Warn, "recovery", "previous run did not shut down cleanly: safe mode");
+    r.recovery_ = std::make_unique<RecoveryService>(dir, *r.platform_.recovery, *r.clock_);
+    if (r.recovery_->begin_run())
+        r.log_->log(LogLevel::Warn, "recovery", "previous run did not shut down cleanly: safe mode");
+    else if (r.recovery_->previous_run_ended_by_restart())
+        r.log_->log(LogLevel::Info, "recovery", "previous run ended with a restart of the machine");
 
     r.config_ = std::make_unique<ConfigStore>(dir + "/config.json");
     auto loaded = r.config_->load();

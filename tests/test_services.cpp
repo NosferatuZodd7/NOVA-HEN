@@ -142,16 +142,28 @@ TEST(update_rejects_path_escape_and_bad_manifest) {
     CHECK(st.stage("absent").code() == OutcomeCode::Unavailable);
 }
 
+namespace {
+// A clock whose boot time can be moved: wall_ms - mono_ms is the boot time RecoveryService compares.
+struct BootClock final : IClock {
+    std::int64_t mono = 5'000, boot = 1'800'000'000'000;
+    std::int64_t mono_ms() const override { return mono; }
+    std::int64_t wall_ms() const override { return boot + mono; }
+};
+}  // namespace
+
 TEST(recovery_detects_unclean_shutdown_and_restores_config) {
     nht::TempDir d;
     Platform p = host_platform(d.path);
+    BootClock clock;
     {
-        RecoveryService r(d.path, *p.recovery);
+        RecoveryService r(d.path, *p.recovery, clock);
         CHECK(!r.begin_run());
         // no end_run(): simulated crash
     }
-    RecoveryService r2(d.path, *p.recovery);
+    clock.mono += 30'000;  // same boot, later
+    RecoveryService r2(d.path, *p.recovery, clock);
     CHECK(r2.begin_run());
+    CHECK(!r2.previous_run_ended_by_restart());
     CHECK(r2.safe_mode());
     r2.end_run();
     REQUIRE(write_file_atomic(d.path + "/config.json", R"({"schema_version":2})").is_ok());
@@ -180,6 +192,37 @@ TEST(runtime_restores_corrupt_config_from_last_good) {
         CHECK(json::parse(read_file(dir + "/config.json").value())["schema_version"] == 2);
         CHECK(!rt.value()->safe_mode());
     }
+}
+
+TEST(recovery_marker_from_an_earlier_boot_is_a_restart_not_a_crash) {
+    nht::TempDir d;
+    Platform p = host_platform(d.path);
+    BootClock clock;
+    {
+        RecoveryService r(d.path, *p.recovery, clock);
+        CHECK(!r.begin_run());  // ended by a restart: no end_run()
+    }
+    clock.boot += 3'600'000;  // the machine started again an hour later
+    clock.mono = 20'000;
+    RecoveryService r2(d.path, *p.recovery, clock);
+    CHECK(!r2.begin_run());
+    CHECK(!r2.safe_mode());
+    CHECK(r2.previous_run_ended_by_restart());
+
+    clock.boot += 45'000;  // within the tolerance: clock corrections, still this boot
+    RecoveryService r3(d.path, *p.recovery, clock);
+    CHECK(r3.begin_run());
+    CHECK(r3.safe_mode());
+}
+
+TEST(recovery_marker_of_an_older_version_still_means_unclean) {
+    nht::TempDir d;
+    Platform p = host_platform(d.path);
+    BootClock clock;
+    REQUIRE(write_file_atomic(d.path + "/.running", "1").is_ok());  // what earlier versions wrote
+    RecoveryService r(d.path, *p.recovery, clock);
+    CHECK(r.begin_run());
+    CHECK(!r.previous_run_ended_by_restart());
 }
 
 TEST(copy_that_cannot_bind_leaves_the_running_marker) {

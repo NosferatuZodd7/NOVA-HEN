@@ -5,6 +5,15 @@ protocol version.
 
 ## Unreleased
 
+- Recovery: `/data/nova/.running` now records when the machine started (wall clock minus the monotonic clock). A
+  marker from an earlier start means the run was ended by a restart, which is the only way to stop NOVA on a
+  console: no safe mode, an info line instead. An unclean end within the same boot, or a marker from an older
+  version, still means safe mode. Found in the first PS4 run, where every start after a restart was in safe mode.
+  Limit: a jump of the console's clock by more than 60 s between two starts in the same boot (date changed by
+  hand, network time correction, or time in rest mode if the monotonic clock pauses there) makes an unclean end
+  look like a restart, so no safe mode; on the consoles that only matters for plugin autoload, which is Unsupported.
+  **Build verified and automated tests only; needs hardware test.** Tests: `recovery_marker_from_an_earlier_boot_is_a_restart_not_a_crash`,
+  `recovery_marker_of_an_older_version_still_means_unclean`.
 - Draft 1.2 (NOVA-SDK PROTOCOL.md §10, pin moved to `4480563`; **draft, not released, needs hardware
   test**; protocol v1.0 is not frozen by this):
   - `files.roots`, `files.list`, `files.stat` (`files.read`, scope `READ_FILES`,

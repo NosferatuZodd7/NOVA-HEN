@@ -199,8 +199,12 @@ public:
     virtual Status show_pairing_code(const std::string& client_name, const std::string& code) = 0;
     // Optional on-screen toast of a code show_pairing_code already delivered. Must return at once (no
     // blocking on the caller's thread), never log the code, and show it only while `still_pending()`.
+    // `report` gets one outcome line without the code or client name, possibly from another thread.
     virtual void toast_pairing_code(const std::string& /*client_name*/, const std::string& /*code*/,
-                                    std::function<bool()> /*still_pending*/) {}
+                                    std::function<bool()> /*still_pending*/,
+                                    std::function<void(const std::string& outcome)> report) {
+        report("not supported on this platform");
+    }
     virtual Outcome<bool> confirm_elevated_scopes(const std::string& client_name,
                                                   const std::vector<std::string>& scopes) = 0;
 };

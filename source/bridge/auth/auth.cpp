@@ -40,7 +40,15 @@ bool PermissionManager::allowed(ScopeSet session, const std::string& method) {
 
 AuthManager::AuthManager(std::string devices_path, INotifier& notifier, const IClock& clock, Logger& log,
                          Config::Security limits)
-    : path_(std::move(devices_path)), notifier_(notifier), clock_(clock), log_(log), limits_(limits) {}
+    : path_(std::move(devices_path)), notifier_(notifier), clock_(clock), log_(log), limits_(limits),
+      toast_log_(std::make_shared<ToastLog>()) {
+    toast_log_->log = &log;
+}
+
+AuthManager::~AuthManager() {
+    std::lock_guard<std::mutex> lk(toast_log_->mu);
+    toast_log_->log = nullptr;
+}
 
 Status AuthManager::load() {
     auto text = read_file(path_);
@@ -118,9 +126,13 @@ AuthResult<PairBegin> AuthManager::pair_begin(std::uint64_t conn_id, const std::
     log_.log(LogLevel::Info, "auth", "pairing started for client '" + p.client_name + "'", p.pairing_id);
     // Shown only while this pairing is pending: closed once used, cancelled or replaced, or at expiry.
     // The clock outlives the runtime (static default, or the caller's).
-    notifier_.toast_pairing_code(p.client_name, p.code, [open = p.open, clock = &clock_, until = p.expires_mono] {
-        return open->load() && clock->mono_ms() < until;
-    });
+    // Its outcome is logged without the code or the client name.
+    notifier_.toast_pairing_code(
+        p.client_name, p.code, [open = p.open, clock = &clock_, until = p.expires_mono] { return open->load() && clock->mono_ms() < until; },
+        [tl = toast_log_, id = p.pairing_id](const std::string& outcome) {
+            std::lock_guard<std::mutex> lk(tl->mu);
+            if (tl->log) tl->log->log(LogLevel::Info, "auth", "pairing toast: " + outcome, id);
+        });
     return okr(PairBegin{p.pairing_id, limits_.pairing_ttl_s * 1000LL});
 }
 

@@ -337,13 +337,15 @@ public:
         if (!approve_) return Outcome<bool>::ok(false);  // no console UI: deny
         return Outcome<bool>::ok(approve_(client, scopes));
     }
-    void toast_pairing_code(const std::string& client, const std::string& code, std::function<bool()> still_pending) override {
-        if (toast_) toast_(client, code, std::move(still_pending));
+    void toast_pairing_code(const std::string& client, const std::string& code, std::function<bool()> still_pending,
+                            std::function<void(const std::string&)> report) override {
+        if (!toast_) return INotifier::toast_pairing_code(client, code, std::move(still_pending), std::move(report));
+        toast_(client, code, std::move(still_pending), std::move(report));
     }
 
 private:
     std::function<void(const std::string&, const std::string&)> show_;
-    std::function<void(const std::string&, const std::string&, std::function<bool()>)> toast_;
+    std::function<void(const std::string&, const std::string&, std::function<bool()>, std::function<void(const std::string&)>)> toast_;
     std::function<bool(const std::string&, const std::vector<std::string>&)> approve_;
 };
 

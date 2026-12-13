@@ -18,8 +18,10 @@ struct HostOptions {
     int klog_port = -1;  // draft 1.2: overrides the fixture's klog port (tests, --klog-port); -1 = fixture
     // Where pairing codes go (stdout in nova-bridge-host, captured in tests).
     std::function<void(const std::string& client_name, const std::string& code)> on_pairing_code;
-    // Test double for the console's on-screen toast. Default: none (no toast on the host).
-    std::function<void(const std::string& client_name, const std::string& code, std::function<bool()> still_pending)>
+    // Test double for the console's on-screen toast; `report` takes its outcome line. Default: none (no toast
+    // on the host; the outcome is "not supported on this platform").
+    std::function<void(const std::string& client_name, const std::string& code, std::function<bool()> still_pending,
+                       std::function<void(const std::string& outcome)> report)>
         on_pairing_toast;
     // Simulated console approval for MANAGE_PLUGINS / ADMIN_OPERATIONS. Default: deny.
     std::function<bool(const std::string& client_name, const std::vector<std::string>& scopes)> approve_elevated;

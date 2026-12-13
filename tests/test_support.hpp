@@ -68,6 +68,7 @@ struct Env {
     std::string last_code;
     std::string last_pair_client;
     std::vector<std::function<bool()>> toasts;  // one entry per on-screen toast requested; each is its still_pending
+    std::vector<std::function<void(const std::string&)>> toast_reports;  // and its outcome callback
     bool approve = false;
     std::unique_ptr<nova::hen::Runtime> rt;
 
@@ -82,8 +83,10 @@ struct Env {
             last_pair_client = c;
             last_code = code;
         };
-        ho.on_pairing_toast = [this](const std::string&, const std::string&, std::function<bool()> still_pending) {
+        ho.on_pairing_toast = [this](const std::string&, const std::string&, std::function<bool()> still_pending,
+                                     std::function<void(const std::string&)> report) {
             toasts.push_back(std::move(still_pending));
+            toast_reports.push_back(std::move(report));
         };
         ho.approve_elevated = [this](const std::string&, const std::vector<std::string>&) { return approve; };
         auto p = host::make_host_platform(ho);

@@ -5,6 +5,17 @@ protocol version.
 
 ## Unreleased
 
+- Pairing toast: its outcome is now logged. In the first PS4 run (nexHEN v1.05, firmware 11.00) the toast never
+  appeared while the ELF loader's own notification did, and NOVA ignored the result of
+  `sceKernelSendNotificationRequest`, so nothing showed why. Each pairing now adds one `auth` line,
+  `pairing toast: request returned 0x<status>`, `pairing toast: skipped (pairing no longer pending)` or
+  `pairing toast: skipped (one already in flight)`; the host Bridge logs `pairing toast: not supported on this
+  platform`. The line never holds the code or the client name. The call still runs on its own detached thread
+  (no stall of the Bridge); the line is written from that thread, and not at all once the Bridge is gone. Same
+  for PS4 and PS5. docs/HARDWARE_TEST_PLAN.md A13 says what each outcome means. Tests:
+  `pairing_toast_outcome_is_logged_without_the_code`, `pairing_toast_on_the_host_without_a_toast_reports_unsupported`,
+  and `pairing_toast_runs_off_the_caller_thread_one_at_a_time` now checks the outcomes. **Build verified and host
+  tests only**: the toast still has to be rechecked on a real PS4.
 - `nova-watch` on Windows (no WSL): on Windows only this tool builds (the runtime and its tests stay POSIX), and
   it needs a NOVA-SDK with the Winsock transport. The stored credential is encrypted with DPAPI for the current
   Windows account, so the file never holds the device secret in clear; POSIX keeps the owner-only (0600) file.

@@ -78,6 +78,7 @@ class AuthManager {
 public:
     AuthManager(std::string devices_path, INotifier& notifier, const IClock& clock, Logger& log,
                 Config::Security limits);
+    ~AuthManager();
     Status load();  // device registry
 
     AuthResult<PairBegin> pair_begin(std::uint64_t conn_id, const std::string& client_name, ClientKind kind,
@@ -107,6 +108,12 @@ private:
         int attempts = 0;
         std::shared_ptr<std::atomic<bool>> open;  // read by the on-screen toast; false once dropped
     };
+    // The toast reports its outcome from its own thread, which can outlive this object: it logs only through this,
+    // and ~AuthManager clears `log` first.
+    struct ToastLog {
+        std::mutex mu;
+        Logger* log = nullptr;
+    };
     void drop_pending_locked();
     Status persist_locked();
 
@@ -122,6 +129,7 @@ private:
     std::map<std::string, Device> devices_;
     std::optional<Pending> pending_;
     std::function<void(const std::string&)> on_revoked_;
+    std::shared_ptr<ToastLog> toast_log_;
 };
 
 }  // namespace nova::hen::bridge

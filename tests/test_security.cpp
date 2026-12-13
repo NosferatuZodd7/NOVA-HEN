@@ -4,9 +4,11 @@
 #include "nova_hen_test.hpp"
 #include "test_support.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <future>
+#include <mutex>
 #include <thread>
 
 #include "nova_hen/platform/pairing_toast.hpp"
@@ -453,28 +455,106 @@ TEST(pairing_toast_runs_off_the_caller_thread_one_at_a_time) {
     std::shared_future<void> gate = release.get_future().share();
     std::atomic<int> sent{0};
     std::promise<std::thread::id> sender;
+    std::mutex mu;
+    std::vector<std::string> outcomes;
+    auto report = [&](const std::string& o) {
+        std::lock_guard<std::mutex> lk(mu);
+        outcomes.push_back(o);
+    };
+    auto reported = [&](std::size_t n) {
+        for (int i = 0; i < 500; ++i) {
+            {
+                std::lock_guard<std::mutex> lk(mu);
+                if (outcomes.size() >= n) return true;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return false;
+    };
     PairingToast toast([&, gate](const std::string& text) {
         if (sent++ == 0) {
             sender.set_value(std::this_thread::get_id());
             gate.wait();  // a wedged console call
         }
         CHECK(text == "t");
+        return 0;
     });
-    CHECK(toast.post("t", [] { return true; }));  // returns while the call is still blocked
+    CHECK(toast.post("t", [] { return true; }, report));  // returns while the call is still blocked
     CHECK(sender.get_future().get() != std::this_thread::get_id());
-    CHECK(!toast.post("t", [] { return true; }));  // bounded: dropped while one is in flight
+    CHECK(!toast.post("t", [] { return true; }, report));  // bounded: dropped while one is in flight
+    REQUIRE(reported(1));
+    CHECK_EQ(outcomes[0], "skipped (one already in flight)");
     release.set_value();
-    for (int i = 0; i < 500 && !toast.post("t", [] { return true; }); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    for (int i = 0; i < 500 && sent < 2; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    REQUIRE(reported(2));
+    CHECK_EQ(outcomes[1], "request returned 0x00000000");
+    CHECK(toast.post("t", [] { return true; }, report));
+    REQUIRE(reported(3));
     CHECK_EQ(sent.load(), 2);
 
-    std::atomic<bool> checked{false};
     std::atomic<int> late{0};
-    PairingToast closed([&](const std::string&) { ++late; });
-    CHECK(closed.post("t", [&] { checked = true; return false; }));  // expired or used before the thread ran
-    for (int i = 0; i < 500 && !checked; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    CHECK(checked.load());
+    PairingToast closed([&](const std::string&) { return ++late; });
+    CHECK(closed.post("t", [] { return false; }, report));  // expired or used before the thread ran
+    REQUIRE(reported(4));
+    CHECK_EQ(outcomes[3], "skipped (pairing no longer pending)");
     CHECK_EQ(late.load(), 0);
+}
+
+// The toast's outcome reaches the Bridge log as one line per pairing, never with the code or the client name.
+TEST(pairing_toast_outcome_is_logged_without_the_code) {
+    nht::Env env;
+    REQUIRE(env.rt != nullptr);
+    TestClient c(env.bridge());
+    const std::string client = "toast-client-q";
+    auto r = c.call("auth.pair.begin", {{"client_name", client}, {"client_kind", "tv"}, {"requested_scopes", json::array()},
+                                        {"client_nonce", P::generate_nonce()}});
+    REQUIRE(TestClient::code_of(r) == "OK");
+    REQUIRE(env.toasts.size() == 1 && env.toast_reports.size() == 1);
+    const std::string code = env.last_code;
+    auto lines = [&] {
+        std::vector<std::string> out;
+        for (const auto& rec : env.rt->log().recent(0, 100000, LogLevel::Trace))
+            if (rec.message.rfind("pairing toast: ", 0) == 0) out.push_back(rec.message);
+        return out;
+    };
+    auto wait_lines = [&](std::size_t n) {
+        for (int i = 0; i < 500 && lines().size() < n; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        return lines();
+    };
+    // The console backends' path, with a fake console call returning each status.
+    for (int status : {0, static_cast<int>(0x80020003u)}) {
+        PairingToast toast([status](const std::string&) { return status; });
+        CHECK(toast.post("NOVA pairing code: " + code + " (for '" + client + "')", env.toasts[0], env.toast_reports[0]));
+    }
+    auto got = wait_lines(2);
+    REQUIRE(got.size() == 2);
+    CHECK(std::find(got.begin(), got.end(), "pairing toast: request returned 0x00000000") != got.end());
+    CHECK(std::find(got.begin(), got.end(), "pairing toast: request returned 0x80020003") != got.end());
+
+    env.clock.advance(120'001);  // expired before the toast thread ran
+    PairingToast late([](const std::string&) { return 0; });
+    CHECK(late.post("NOVA pairing code: " + code, env.toasts[0], env.toast_reports[0]));
+    got = wait_lines(3);
+    REQUIRE(got.size() == 3);
+    CHECK_EQ(got[2], "pairing toast: skipped (pairing no longer pending)");
+
+    for (const auto& rec : env.rt->log().recent(0, 100000, LogLevel::Trace)) {
+        CHECK(rec.message.find(code) == std::string::npos);
+        CHECK(rec.correlation_id.find(code) == std::string::npos);
+        if (rec.message.rfind("pairing toast: ", 0) == 0) CHECK(rec.message.find(client) == std::string::npos);
+    }
+}
+
+TEST(pairing_toast_on_the_host_without_a_toast_reports_unsupported) {
+    nht::TempDir dir;
+    host::HostOptions ho;
+    ho.data_dir = dir.path;
+    auto p = host::make_host_platform(ho);
+    REQUIRE(p.is_ok());
+    std::string outcome;
+    bool asked = false;
+    p.value().notifier->toast_pairing_code("c", "123456", [&] { asked = true; return true; }, [&](const std::string& o) { outcome = o; });
+    CHECK_EQ(outcome, "not supported on this platform");
+    CHECK(!asked);
 }
 
 NHT_MAIN()

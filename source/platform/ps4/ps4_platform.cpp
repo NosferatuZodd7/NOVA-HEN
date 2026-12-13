@@ -198,7 +198,7 @@ public:
 // LAN in cleartext). When the loader gave stdout to klog, a console device, a pipe or a file, or the PC has
 // closed it, nothing is printed and pairing is refused: klog is commonly readable from the LAN.
 // Once printed, the code is also shown as an on-screen toast (CAPABILITY_FEASIBILITY.md §4.8), off the
-// Bridge thread and only while the pairing is pending; a toast that fails is dropped without a word.
+// Bridge thread and only while the pairing is pending; its outcome (the call's status, or why it was skipped) is logged.
 class Notifier final : public INotifier {
 public:
     Status show_pairing_code(const std::string& client, const std::string& code) override {
@@ -211,15 +211,16 @@ public:
     Outcome<bool> confirm_elevated_scopes(const std::string&, const std::vector<std::string>&) override {
         return Outcome<bool>::ok(false);  // no console approval UI: privileged scopes are never granted
     }
-    void toast_pairing_code(const std::string& client, const std::string& code, std::function<bool()> still_pending) override {
-        toast_.post("NOVA pairing code: " + code + " (for '" + client + "')", std::move(still_pending));
+    void toast_pairing_code(const std::string& client, const std::string& code, std::function<bool()> still_pending,
+                            std::function<void(const std::string&)> report) override {
+        toast_.post("NOVA pairing code: " + code + " (for '" + client + "')", std::move(still_pending), std::move(report));
     }
 
 private:
     PairingToast toast_{[](const std::string& text) {
         notify_request_t req{};
         std::strncpy(req.message, text.c_str(), sizeof req.message - 1);
-        (void)sceKernelSendNotificationRequest(0, &req, sizeof req, 0);  // no delivery acknowledgement exists
+        return sceKernelSendNotificationRequest(0, &req, sizeof req, 0);  // logged; 0 is no proof the toast showed
     }};
 };
 

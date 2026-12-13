@@ -9,6 +9,8 @@
 
 #include <atomic>
 #include <filesystem>
+#include <iterator>
+#include <map>
 #include <thread>
 
 #include "nova_hen/common/fs.hpp"
@@ -240,7 +242,7 @@ TEST(files_free_space_moves_of_64_mib_are_announced) {
     CHECK_EQ(changed, 3);
 }
 
-TEST(files_stay_off_on_a_console_unless_the_config_turns_them_on) {
+TEST(files_and_discovery_stay_off_on_a_console_unless_the_config_turns_them_on) {
     for (bool on : {false, true}) {
         nht::TempDir data, files;
         host::HostOptions ho;
@@ -256,7 +258,7 @@ TEST(files_stay_off_on_a_console_unless_the_config_turns_them_on) {
         RuntimeOptions ro;
         ro.data_dir = data.path;
         Config::Features ft;
-        ft.files = on;
+        ft.files = ft.discovery = on;
         ro.features = ft;
         auto rt = Runtime::create(std::move(plat), ro);
         REQUIRE(rt.is_ok());
@@ -264,7 +266,56 @@ TEST(files_stay_off_on_a_console_unless_the_config_turns_them_on) {
         CHECK_EQ(s.supported, on);
         if (!on) CHECK(s.limitations.at(0).find("features.files") != std::string::npos);
         CHECK_EQ(rt.value()->files().roots()["roots"].size(), on ? 2u : 0u);
+        auto ds = rt.value()->platform().discovery->support();
+        CHECK_EQ(ds.supported, on);
+        if (!on) CHECK(ds.limitations.at(0).find("features.discovery") != std::string::npos);
     }
+}
+
+TEST(discovery_probe_redacts_before_anything_leaves) {
+    {  // Built-in fixture: no discovery provider.
+        nht::Env env("");
+        auto c = client(env, {"READ_SYSTEM"});
+        REQUIRE(c != nullptr);
+        CHECK_EQ(code(c->call("discovery.probe")), "CAPABILITY_UNSUPPORTED");
+    }
+    nht::Env env;
+    {  // READ_DISCOVERY is opt-in: a default pairing lacks it.
+        auto c = client(env, {"READ_SYSTEM"});
+        REQUIRE(c != nullptr);
+        CHECK_EQ(code(c->call("discovery.probe")), "PERMISSION_DENIED");
+    }
+    auto c = client(env, {"READ_DISCOVERY"});
+    REQUIRE(c != nullptr);
+    auto r = c->call("discovery.probe");
+    REQUIRE(code(r) == "OK");
+    const json& res = r["result"];
+    CHECK_EQ(res["redaction"], "v1");
+    REQUIRE(res["items"].size() == std::size(nova::protocol::kDiscoveryKeys));
+    std::map<std::string, json> by_key;
+    for (std::size_t i = 0; i < res["items"].size(); ++i) {
+        CHECK_EQ(res["items"][i]["key"], std::string(nova::protocol::kDiscoveryKeys[i].key));
+        by_key[res["items"][i]["key"]] = res["items"][i];
+    }
+    CHECK_EQ(by_key["sysctl.kern.version"]["value"],
+             "FreeBSD 9.0-RELEASE #0: Mon Jan  1 00:00:00 UTC 2026    <account>:<path>");
+    CHECK_EQ(by_key["sysctl.hw.model"]["value"], "Simulated CPU (serial <id>, lan <mac>, peer <ipv4>)");
+    CHECK_EQ(by_key["sysctl.hw.physmem"]["value"], 8589934592ll);
+    CHECK_EQ(by_key["sysctl.hw.pagesize"]["status"], "unavailable");
+    CHECK_EQ(by_key["temperature.cpu"]["status"], "unavailable");  // the fixture's value is estimated
+    CHECK_EQ(by_key["temperature.soc"]["status"], "missing");
+    CHECK_EQ(by_key["title.running"]["value"], true);
+    CHECK_EQ(by_key["title.id"]["value"], "SIMU00001");
+    CHECK_EQ(by_key["firmware"]["value"], "simulated-11.00");
+    const std::string all = res.dump();
+    for (const char* secret : {"192.0.2.17", "00:00:5e", "AB12CD34EF56", "build-host", "builder", "/usr/obj", "Simulated Title One"})
+        CHECK(all.find(secret) == std::string::npos);
+    // One probe per device in 10 s.
+    auto again = c->call("discovery.probe");
+    CHECK_EQ(code(again), "RATE_LIMITED");
+    CHECK(again["error"]["details"]["retry_after_ms"].get<long long>() > 0);
+    env.clock.advance(10'000);
+    CHECK_EQ(code(c->call("discovery.probe")), "OK");
 }
 
 TEST(files_never_show_nova_data_or_kernel_trees) {

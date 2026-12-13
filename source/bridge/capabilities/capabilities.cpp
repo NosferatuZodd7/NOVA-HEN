@@ -71,7 +71,7 @@ void CapabilityRegistry::refresh() {
             else if (!s.available) c.limitations.push_back("provider metrics currently unavailable");
             for (auto& l : s.limitations) c.limitations.push_back(l);
             caps.push_back(c);
-        } else if (id == "files.read" || id == "klog.read" || id == "console.notify") {
+        } else if (id == "files.read" || id == "klog.read" || id == "console.notify" || id == "discovery.probe") {
             P::Capability c = from_provider(id, m.scope, ProviderSupport{});  // unsupported unless live
             apply_live(c);
             caps.push_back(c);

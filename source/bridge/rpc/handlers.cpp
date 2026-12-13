@@ -237,6 +237,7 @@ void register_handlers(Bridge& b) {
         return unwrap(files().stat(root, path));
     });
     rpc.add("console.notify", [&b](RpcContext& ctx, const Params& p) { return b.console_notify(ctx, p.str("text", P::kMaxNoticeLength)); });
+    rpc.add("discovery.probe", [&b](RpcContext& ctx, const Params&) { return b.discovery_probe(ctx); });
     rpc.add("klog.read", [&d](RpcContext&, const Params& p) {
         if (!d.klog) throw RpcError(ErrorCode::CapabilityUnsupported, "klog is not supported");
         std::optional<std::uint64_t> from;

@@ -203,5 +203,14 @@ directory a default FTP server does not serve. Guidance: do not run an open FTP
   `NOVA (<client>):`, display-safe, at most 120 code points and 3 notices per
   device in 30 s, so it cannot pass for a system message or the pairing
   toast; its text is not logged.
+- Draft 1.2 `discovery.probe` (`features.discovery`, off by default on a
+  console): a client with the opt-in `READ_DISCOVERY` reads a fixed list of
+  14 values (nine sysctl values by MIB, firmware, temperatures, whether a
+  title runs and its id, never its name). Strings pass redaction v1 (nova-sdk
+  PROTOCOL.md §10.5) inside NOVA before the reply is built: accounts, MAC and
+  IP addresses, paths, long hex runs and serial-like words become tags, and
+  values over 1024 code points are withheld. The rule is a floor that removes
+  more than it must; the log gets key statuses, never values. One probe per
+  device in 10 s.
 - Nothing has been tested on a console; console-specific behaviour (file
   permissions, socket limits, notification delivery) is unverified.

@@ -13,7 +13,7 @@ permissions:
 # for it (NOVA_SDK_DIR defaults to ../nova-sdk).
 # Same commit as NOVA_SDK_COMMIT in CMakeLists.txt.
 env:
-  NOVA_SDK_REF: 72b090dcaad09263dbe6c6f86d1b486066232a9d
+  NOVA_SDK_REF: 1638dfa3ba9c1489bae7bddf12d163ceec10da40
 
 jobs:
   host:

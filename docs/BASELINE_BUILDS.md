@@ -45,7 +45,7 @@ runner's default compiler.
 
 NOVA-SDK's black-box conformance tool, against the simulated host Bridge
 (NOVA-SDK v1 freeze candidate 2 plus draft 1.2, `4480563`, the commit
-`NOVA_SDK_COMMIT` in `CMakeLists.txt` pinned then; now `72b090d`):
+`NOVA_SDK_COMMIT` in `CMakeLists.txt` pinned then; now `1638dfa`):
 
 ```sh
 python3 ../nova-sdk/conformance/run_with_bridge.py --conformance /path/to/nova-conformance \
@@ -117,6 +117,21 @@ Conformance (`--limits --revoke-self`, `nova-bridge-host --port 0`), NOVA-SDK
 
 Host tests: 10/10 with GCC, Clang, ASan+UBSan and TSan. On PS4/PS5 the files
 backend is off unless `features.files` is true. Build verified only.
+
+### Draft 1.2 discovery probe (NOVA-SDK `1638dfa`)
+
+Conformance (`--limits --revoke-self`, `nova-bridge-host --port 0`), NOVA-SDK
+`1638dfa` (discovery checks; redaction by a linear scanner):
+
+| Host Bridge options | Result |
+|---|---|
+| built-in fixture | 82 passed, 0 failed, 9 skipped (`discovery.check_order` passes as unsupported) |
+| `--fixtures fixtures/host/default.json` | 95 passed, 0 failed, 7 skipped (`discovery.*` all pass; 11 of 14 keys with a value) |
+| same, `--notify --screen-approval` | 101 passed, 0 failed, 4 skipped |
+
+Host tests: 10/10 with GCC, Clang, ASan+UBSan and TSan. No `std::regex` left
+in the runtime. On PS4/PS5 the probe is off unless `features.discovery` is
+true. Build verified only.
 
 ## Console payloads (cross-build only)
 

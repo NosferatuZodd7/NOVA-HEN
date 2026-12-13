@@ -197,6 +197,16 @@ public:
     virtual std::uint16_t service_port() const = 0;  // 0: no service to relay
 };
 
+// Draft 1.2 (PROTOCOL.md §10.5): read-only sysctl values for discovery.probe. Only the names of
+// nova::protocol::kDiscoveryKeys ("sysctl." + name) are asked for; NotFound when this console has no such
+// key. Values are raw here: the Bridge redacts them before they leave.
+class IDiscoveryProvider {
+public:
+    virtual ~IDiscoveryProvider() = default;
+    virtual ProviderSupport support() const = 0;
+    virtual Outcome<Json> sysctl(const std::string& name, bool integer) const = 0;
+};
+
 // Console UI used by pairing. Elevated scopes need an explicit console approval.
 class INotifier {
 public:
@@ -246,6 +256,7 @@ struct Platform {
     std::unique_ptr<INotifier> notifier;
     std::unique_ptr<IFilesProvider> files;  // null: files.read unsupported
     std::unique_ptr<IKlogProvider> klog;    // null: klog.read unsupported
+    std::unique_ptr<IDiscoveryProvider> discovery;  // null: discovery.probe unsupported
 };
 
 }  // namespace nova::hen

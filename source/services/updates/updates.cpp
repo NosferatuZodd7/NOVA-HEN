@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "nova_hen/services/updates.hpp"
 
-#include <regex>
 #include <set>
 
 #include <nova/protocol/crypto.hpp>
@@ -15,6 +14,24 @@ namespace nova::hen {
 namespace {
 constexpr std::size_t kMaxFiles = 256;
 constexpr std::uint64_t kMaxFileBytes = 64ull << 20;
+
+// ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.\-]+)?$ without a regex engine.
+bool is_version(const std::string& v) {
+    std::size_t i = 0;
+    for (int part = 0; part < 3; ++part) {
+        const std::size_t from = i;
+        while (i < v.size() && v[i] >= '0' && v[i] <= '9') ++i;
+        if (i == from || (part < 2 && (i >= v.size() || v[i++] != '.'))) return false;
+    }
+    if (i == v.size()) return true;
+    if (v[i] != '-' && v[i] != '+') return false;
+    if (++i == v.size()) return false;
+    for (; i < v.size(); ++i) {
+        const char c = v[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '.' || c == '-')) return false;
+    }
+    return true;
+}
 
 Outcome<std::string> sha256_file(const std::string& path) {
     auto data = read_file(path);
@@ -40,9 +57,8 @@ Outcome<json> UpdateStager::stage(const std::string& package, JobContext* ctx) {
     // 1. manifest
     progress(0.1, "verify-manifest");
     json m = json::parse(mtext.value(), nullptr, false);
-    static const std::regex version_re(R"(^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.\-]+)?$)");
     if (!m.is_object() || m.value("name", "") != "nova-hen" || !m.value("version", json()).is_string() ||
-        !std::regex_match(m["version"].get<std::string>(), version_re) || !m.value("files", json()).is_array() ||
+        !is_version(m["version"].get<std::string>()) || !m.value("files", json()).is_array() ||
         m["files"].empty() || m["files"].size() > kMaxFiles)
         return R::backend_error("manifest invalid");
     std::set<std::string> seen;

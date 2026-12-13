@@ -185,6 +185,46 @@ public:
     }
 };
 
+// Draft 1.2 (nova-sdk PROTOCOL.md §10.5), not released, needs a hardware test. Reads the fixed sysctl list of
+// discovery.probe by MIB (the same call os_release() uses), never writes one. Off unless features.discovery.
+class Discovery final : public IDiscoveryProvider {
+public:
+    ProviderSupport support() const override {
+        return supported({"draft 1.2: not released, needs hardware test", "off unless features.discovery is true in the config",
+                          "sysctl values only; firmware, temperatures and the running title come from providers this build lacks"});
+    }
+    Outcome<Json> sysctl(const std::string& name, bool integer) const override {
+        static const struct {
+            const char* name;
+            int mib[2];
+        } kMibs[] = {{"kern.ostype", {CTL_KERN, KERN_OSTYPE}}, {"kern.osrelease", {CTL_KERN, KERN_OSRELEASE}},
+                     {"kern.osreldate", {CTL_KERN, KERN_OSRELDATE}}, {"kern.version", {CTL_KERN, KERN_VERSION}},
+                     {"hw.model", {CTL_HW, HW_MODEL}}, {"hw.machine", {CTL_HW, HW_MACHINE}},
+                     {"hw.ncpu", {CTL_HW, HW_NCPU}}, {"hw.physmem", {CTL_HW, HW_PHYSMEM}},
+                     {"hw.pagesize", {CTL_HW, HW_PAGESIZE}}};
+        for (const auto& m : kMibs) {
+            if (name != m.name) continue;
+            int mib[2] = {m.mib[0], m.mib[1]};
+            if (integer) {
+                std::int64_t v = 0;
+                size_t len = sizeof v;
+                if (::sysctl(mib, 2, &v, &len, nullptr, 0) != 0) return Outcome<Json>::not_found("no such sysctl");
+                if (len == sizeof(std::int32_t)) {
+                    std::int32_t v32 = 0;
+                    std::memcpy(&v32, &v, sizeof v32);
+                    return Outcome<Json>::ok(Json(v32));
+                }
+                return len == sizeof v ? Outcome<Json>::ok(Json(v)) : Outcome<Json>::unavailable("unexpected sysctl size");
+            }
+            char buf[1100] = {};  // the probe withholds values over 1024 code points anyway
+            size_t len = sizeof buf - 1;
+            if (::sysctl(mib, 2, buf, &len, nullptr, 0) != 0) return Outcome<Json>::not_found("no such sysctl (or over 1099 bytes)");
+            return Outcome<Json>::ok(Json(std::string(buf, ::strnlen(buf, len))));
+        }
+        return Outcome<Json>::not_found("not in the discovery list");
+    }
+};
+
 // Draft 1.2 (PROTOCOL.md §10.2), not released, needs a hardware test. The activator's own klog service on
 // 127.0.0.1:3232, relayed as a TCP client (services/klog_relay.cpp); NOVA never opens the kernel log device.
 // READ_KERNEL_LOG is privileged and this backend approves no privileged scope, so on PS4 the relay never
@@ -259,6 +299,7 @@ Platform make_platform(const std::string& data_dir) {
     p.notifier = std::make_unique<Notifier>();
     p.files = std::make_unique<Files>();
     p.klog = std::make_unique<Klog>();
+    p.discovery = std::make_unique<Discovery>();
     return p;
 }
 

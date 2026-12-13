@@ -5,6 +5,19 @@ protocol version.
 
 ## Unreleased
 
+- No `std::regex` left in the runtime: the log redaction (`redact()`, run on text that holds client-chosen
+  names) and the update manifest's version check are plain scanners with the same results (checked locally
+  against the old expressions on 300 000 random inputs each). A backtracking engine is a time and stack risk on
+  a console, and MSVC's gives up on long inputs.
+- Draft 1.2 `discovery.probe` (NOVA-SDK PROTOCOL.md §10.5; pin moved from `72b090d` to `1638dfa`, which adds
+  it and redacts with a linear scanner instead of `std::regex`): scope `READ_DISCOVERY` (opt-in), every key of the fixed list once, in order, each string redacted (v1) in
+  the Bridge before the reply leaves; at most one probe per device in 10 s; the log gets key statuses only. On
+  PS4/PS5 it is **off** unless `config.json` sets `"features": {"discovery": true}`; then the nine sysctl values
+  are read by MIB (never written) and firmware, temperatures and the running title are `missing` (no provider in
+  these builds). Host: fixture `discovery` (simulated values that need redaction), firmware, telemetry and
+  game from the fixture. New tests `discovery_probe_redacts_before_anything_leaves` and
+  `files_and_discovery_stay_off_on_a_console_unless_the_config_turns_them_on`. HARDWARE_TEST_PLAN.md A18.
+  **Build verified and host tests only**: never run on a console.
 - Draft 1.2 files on a console are now **off** unless `config.json` sets `"features": {"files": true}`; with it
   off the manifest says `files.read` is unsupported and why (the simulated host follows its fixture). `files.roots`
   adds `free_bytes` for an available root (statfs on PS4/PS5, the fixture's value on the host), and

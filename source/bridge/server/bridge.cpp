@@ -51,6 +51,7 @@ CapabilityRegistry::Live live_capabilities(const BridgeDeps& d) {
     CapabilityRegistry::Live live;
     if (d.files) live["files.read"] = [f = d.files] { return f->support(); };
     if (d.klog) live["klog.read"] = [k = d.klog] { return k->support(); };
+    if (d.platform.discovery) live["discovery.probe"] = [p = d.platform.discovery.get()] { return p->support(); };
     if (d.notify)
         live["console.notify"] = [n = d.platform.notifier.get()] {
             return ProviderSupport{n->has_screen(), true,
@@ -286,6 +287,75 @@ json Bridge::console_notify(const RpcContext& ctx, const std::string& text) {
     }
     d_.log.log(LogLevel::Info, "notify", "notice from " + ctx.device_id + " (" + std::to_string(P::utf8_length(text)) + " code points)");
     return json::object();
+}
+
+// Draft 1.2 (nova-sdk PROTOCOL.md §10.5): every key in order, each redacted here before it leaves; at most one
+// probe per device in 10 s. Only the key names and statuses are logged, never a value.
+json Bridge::discovery_probe(const RpcContext& ctx) {
+    const auto& p = d_.platform;
+    if (!p.discovery) throw RpcError(ErrorCode::CapabilityUnsupported, "discovery is not supported");
+    const std::int64_t now = d_.clock.mono_ms();
+    {
+        std::lock_guard<std::mutex> lk(notes_mu_);
+        auto it = probes_.find(ctx.device_id);
+        if (it != probes_.end() && now - it->second < 10'000)
+            throw RpcError(ErrorCode::RateLimited, "one probe per device in 10 s", {{"retry_after_ms", it->second + 10'000 - now}});
+        probes_[ctx.device_id] = now;
+    }
+    // Outcome -> status: NotFound and Unsupported are "missing" (no such value here), other failures "unavailable".
+    auto status_of = [](OutcomeCode c) { return c == OutcomeCode::NotFound || c == OutcomeCode::Unsupported ? "missing" : "unavailable"; };
+    std::optional<std::vector<Metric>> metrics;
+    std::optional<Outcome<std::optional<GameInfo>>> game;
+    json items = json::array();
+    std::string summary;
+    for (const auto& k : P::kDiscoveryKeys) {
+        const std::string key(k.key), type(k.type);
+        json item = {{"key", key}, {"status", "missing"}};
+        json raw;
+        if (key == "firmware") {
+            auto fw = p.info->firmware_version();
+            if (fw) raw = fw.value();
+            else item["status"] = status_of(fw.code());
+        } else if (key.rfind("sysctl.", 0) == 0) {
+            auto v = p.discovery->sysctl(key.substr(7), type == "integer");
+            if (v) raw = v.value();
+            else item["status"] = status_of(v.code());
+        } else if (key.rfind("temperature.", 0) == 0) {
+            if (!metrics) {
+                auto m = p.telemetry->sample();
+                metrics = m ? m.value() : std::vector<Metric>{};
+            }
+            const std::string id = key.substr(12) + ".temperature";  // cpu.temperature, soc.temperature
+            for (const auto& m : *metrics)
+                if (m.id == id) {
+                    if (m.quality == MetricQuality::Measured && m.value) raw = *m.value;
+                    else item["status"] = "unavailable";  // estimated or unread: not evidence
+                }
+        } else {  // title.running, title.id: never the title's name
+            if (!game) game = p.games->active_game();
+            if (!*game) item["status"] = status_of(game->code());
+            else if (key == "title.running") raw = game->value().has_value();
+            else if (game->value()) raw = game->value()->title_id;
+        }
+        if (!raw.is_null()) {
+            if (key == "title.id") {
+                const bool ok = P::is_valid_title_id(raw.get<std::string>());
+                item["status"] = ok ? "ok" : "withheld";
+                if (ok) item["value"] = raw;
+            } else if (type == "string") {
+                auto r = P::redact_evidence(raw.get<std::string>());
+                item["status"] = r ? "ok" : "withheld";
+                if (r) item["value"] = *r;
+            } else {
+                item["status"] = "ok";
+                item["value"] = raw;
+            }
+        }
+        summary += " " + key + "=" + item["status"].get<std::string>();
+        items.push_back(std::move(item));
+    }
+    d_.log.log(LogLevel::Info, "discovery", "probe for " + ctx.device_id + ":" + summary);
+    return {{"redaction", "v1"}, {"items", items}};
 }
 
 std::vector<Notification> Bridge::notifications() const {

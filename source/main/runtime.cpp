@@ -23,6 +23,14 @@ public:
     std::vector<FileRoot> roots() const override { return {}; }
     std::vector<std::string> hidden() const override { return {}; }
 };
+
+class DiscoveryOff final : public IDiscoveryProvider {
+public:
+    ProviderSupport support() const override {
+        return {false, false, {"off by default: set features.discovery to true in the config (draft 1.2, needs hardware test)"}};
+    }
+    Outcome<Json> sysctl(const std::string&, bool) const override { return Outcome<Json>::unsupported(); }
+};
 }  // namespace
 
 Outcome<std::unique_ptr<Runtime>> Runtime::create(Platform platform, RuntimeOptions opts) {
@@ -134,7 +142,9 @@ Outcome<std::unique_ptr<Runtime>> Runtime::create(Platform platform, RuntimeOpti
 
     // Draft 1.2: read-only files metadata and the klog relay (null providers: unsupported).
     const Config::Features features = r.opts_.features.value_or(cfg.features);
-    if (r.platform_.files && !features.files && r.platform_.info->platform_id() != "host") r.platform_.files = std::make_unique<FilesOff>();
+    const bool console = r.platform_.info->platform_id() != "host";
+    if (r.platform_.files && !features.files && console) r.platform_.files = std::make_unique<FilesOff>();
+    if (r.platform_.discovery && !features.discovery && console) r.platform_.discovery = std::make_unique<DiscoveryOff>();
     r.files_ = std::make_unique<FilesService>(r.platform_.files.get(), dir, r.bus_);
     r.klog_ = std::make_unique<KlogRelay>(r.platform_.klog.get(), *r.clock_);
     bridge::BridgeDeps deps{*r.clock_,   *r.log_,      r.bus_,       *r.config_, r.platform_, *r.jobs_,
@@ -144,9 +154,10 @@ Outcome<std::unique_ptr<Runtime>> Runtime::create(Platform platform, RuntimeOpti
     deps.klog = r.klog_.get();
     deps.notify = features.notify;
     deps.screen_approval = features.screen_approval;
-    if (features.notify || features.screen_approval || features.files)
+    if (features.notify || features.screen_approval || features.files || features.discovery)
         r.log_->log(LogLevel::Warn, "config", std::string("draft 1.2 features on (not hardware tested):") + (features.notify ? " notify" : "") +
-                                                  (features.screen_approval ? " screen_approval" : "") + (features.files ? " files" : ""));
+                                                  (features.screen_approval ? " screen_approval" : "") + (features.files ? " files" : "") +
+                                                  (features.discovery ? " discovery" : ""));
     r.bridge_ = std::make_unique<bridge::Bridge>(deps);
     Status s = r.bridge_->init();
     if (!s) return R::from(s);

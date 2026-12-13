@@ -296,6 +296,25 @@ private:
     std::uint16_t port_ = 0;
 };
 
+// Draft 1.2: simulated raw sysctl values for discovery.probe ("sysctl": {name: value}; "unavailable": [names]).
+class HostDiscovery final : public IDiscoveryProvider {
+public:
+    explicit HostDiscovery(json j) : s_{std::move(j)} {}
+    ProviderSupport support() const override { return s_.support(); }
+    Outcome<Json> sysctl(const std::string& name, bool integer) const override {
+        if (auto g = s_.gate<Json>()) return *g;
+        for (auto& u : s_.j.value("unavailable", json::array()))
+            if (u == name) return Outcome<Json>::unavailable("simulated: sysctl failed");
+        const json values = s_.j.value("sysctl", json::object());
+        auto v = values.find(name);
+        if (v == values.end() || (integer ? !v->is_number_integer() : !v->is_string())) return Outcome<Json>::not_found("no such sysctl");
+        return Outcome<Json>::ok(*v);
+    }
+
+private:
+    Section s_;
+};
+
 class HostHen final : public IHenProvider {
 public:
     explicit HostHen(json j) : j_(std::move(j)) {}
@@ -414,6 +433,7 @@ Outcome<Platform> make_host_platform(const HostOptions& opts) {
     if (f.contains("files"))
         p.files = std::make_unique<HostFiles>(sect("files"), opts.files_dir.empty() ? opts.data_dir + "-sim-files" : opts.files_dir);
     if (f.contains("klog")) p.klog = std::make_unique<HostKlog>(sect("klog"), opts.klog_port);
+    if (f.contains("discovery")) p.discovery = std::make_unique<HostDiscovery>(sect("discovery"));
     return Outcome<Platform>::ok(std::move(p));
 }
 

@@ -108,6 +108,7 @@ private:
     void end_expired(Session& s, const std::optional<std::string>& request_id);  // §4.3, without s.mu held
     void add_notification(const std::string& level, const std::string& title, const std::string& message);
     nlohmann::json console_notify(const RpcContext& ctx, const std::string& text);  // draft 1.2 §10.3
+    nlohmann::json discovery_probe(const RpcContext& ctx);                           // draft 1.2 §10.5
 
     BridgeDeps d_;
     AuthManager auth_;
@@ -125,6 +126,7 @@ private:
     std::vector<Notification> notes_;
     std::uint64_t next_note_ = 1;
     std::map<std::string, std::vector<std::int64_t>> notices_;  // device id -> console.notify times (mono ms), guarded by notes_mu_
+    std::map<std::string, std::int64_t> probes_;                 // device id -> last discovery.probe (mono ms), guarded by notes_mu_
     std::atomic<bool> rng_ok_{false};
 };
 

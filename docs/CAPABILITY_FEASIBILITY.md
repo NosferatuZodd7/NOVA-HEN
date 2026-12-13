@@ -1323,6 +1323,13 @@ The only A item, notify, is also what makes such an approval possible. So it com
 - **No event,** to avoid flooding.
 - **Scope.** New `READ_KERNEL_LOG`. Not in any default, because the content is system-wide and unredacted, unlike `diagnostics.getLogs` (nova-sdk: docs/PROTOCOL.md:316). The proposal is approval at pairing through (a).
 
+**(d) Discovery probe, read-only (A, both consoles; off by default).**
+
+- **Bridge method.** `discovery.probe {}` (nova-sdk PROTOCOL.md §10.5): a fixed list of 14 keys, among them nine sysctl values read by MIB with `sysctl()`, the call `os_release()` already makes. No sysctl is written; no key outside the list is read for it.
+- **Why A.** A read of public, SDK-declared values that changes nothing. It is still off by default (`features.discovery`) because values may carry personal data; redaction v1 runs in NOVA before the reply is built, and the log gets statuses only.
+- **Scope.** New `READ_DISCOVERY`, opt-in, no approval.
+- **State.** Build verified only; HARDWARE_TEST_PLAN.md A18 records which keys exist per firmware.
+
 **Exit criteria for v1.2.**
 - Conformance covers:
   - the confirmation flow (wrong code, expiry, another device);
@@ -1404,6 +1411,7 @@ The only A item, notify, is also what makes such an approval possible. So it com
 | `NOTIFY_CONSOLE` | desktop at the maintainer's choice; never tv | no | `console.notify` |
 | `READ_FILES` | no | no | `files.roots`, `files.list`, `files.stat`, `files.read` |
 | `READ_KERNEL_LOG` | no | yes (pairing) | `klog.read` |
+| `READ_DISCOVERY` | no (opt-in) | no | `discovery.probe` |
 | `MANAGE_PACKAGES` | no | yes (pairing) + per-operation for uninstall | `packages.install`, `packages.uninstall` |
 | `MANAGE_POWER` | no | yes (pairing) + per-operation | `power.enterRest` |
 | `WRITE_FILES` | no | yes (pairing) + per-operation for delete/overwrite | `files.*` writes |

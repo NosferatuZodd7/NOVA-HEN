@@ -3,9 +3,10 @@
 
 #include "nova_hen/common/fs.hpp"
 
+#include <cctype>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
-#include <regex>
 
 namespace nova::hen {
 
@@ -26,14 +27,72 @@ std::optional<LogLevel> parse_log_level(std::string_view s) {
     return std::nullopt;
 }
 
+namespace {
+
+bool word_char(char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'; }
+bool space_char(char c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
+bool hex_char(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
+
+bool ends_with_secret_key(std::string_view w) {
+    static const char* const kKeys[] = {"secret", "proof", "mac", "token", "password", "passwd", "key", "code", "nonce"};
+    for (const char* k : kKeys) {
+        const std::size_t n = std::strlen(k);
+        if (w.size() < n) continue;
+        bool same = true;
+        for (std::size_t i = 0; i < n && same; ++i) same = std::tolower(static_cast<unsigned char>(w[w.size() - n + i])) == k[i];
+        if (same) return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+// A linear scanner (no regex engine on log text, which holds client-chosen names), with the result of
+//   ("?[A-Za-z_]*(secret|proof|mac|token|password|passwd|key|code|nonce)"?\s*[:=]\s*)("[^"]*"|[^\s,;}&]+)
+// (case-insensitive) replaced by $1"[redacted]", then of [0-9a-fA-F]{32,} replaced by [redacted-hex].
 std::string redact(std::string_view text) {
-    // key=value, key: value and "key":"value" forms for secret-like keys.
-    static const std::regex kv(
-        R"re(("?[A-Za-z_]*(secret|proof|mac|token|password|passwd|key|code|nonce)"?\s*[:=]\s*)("[^"]*"|[^\s,;}&]+))re",
-        std::regex::icase);
-    static const std::regex hex(R"([0-9a-fA-F]{32,})");
-    std::string out = std::regex_replace(std::string(text), kv, "$1\"[redacted]\"");
-    return std::regex_replace(out, hex, "[redacted-hex]");
+    std::string out;
+    const std::size_t n = text.size();
+    for (std::size_t i = 0; i < n;) {
+        // A key is a whole run of [A-Za-z_] (the character after it is never one), maybe after a quote.
+        const std::size_t w = text[i] == '"' ? i + 1 : i;
+        std::size_t e = w;
+        while (e < n && word_char(text[e])) ++e;
+        if (e == w) {
+            out += text[i++];
+            continue;
+        }
+        std::size_t p = e;
+        if (ends_with_secret_key(text.substr(w, e - w))) {
+            if (p < n && text[p] == '"') ++p;
+            while (p < n && space_char(text[p])) ++p;
+            if (p < n && (text[p] == ':' || text[p] == '=')) {
+                ++p;
+                while (p < n && space_char(text[p])) ++p;
+                std::size_t v = p;
+                if (v < n && text[v] == '"' && text.find('"', v + 1) != std::string_view::npos) v = text.find('"', v + 1) + 1;
+                else
+                    while (v < n && !space_char(text[v]) && text[v] != ',' && text[v] != ';' && text[v] != '}' && text[v] != '&') ++v;
+                if (v > p) {
+                    out.append(text, i, p - i);
+                    out += "\"[redacted]\"";
+                    i = v;
+                    continue;
+                }
+            }
+        }
+        out.append(text, i, e - i);  // no start inside this run can match either
+        i = e;
+    }
+    std::string done;
+    for (std::size_t i = 0; i < out.size();) {
+        std::size_t e = i;
+        while (e < out.size() && hex_char(out[e])) ++e;
+        if (e - i >= 32) done += "[redacted-hex]";
+        else done.append(out, i, std::max<std::size_t>(e - i, 1));
+        i = std::max(e, i + 1);
+    }
+    return done;
 }
 
 Logger::Logger(Options opts, const IClock& clock) : opts_(std::move(opts)), clock_(clock) {

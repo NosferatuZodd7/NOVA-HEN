@@ -27,7 +27,7 @@ json config_to_json(const Config& c) {
               {"session_ttl_s", c.security.session_ttl_s}}},
             {"plugins", {{"autoload", c.plugins.autoload}, {"quarantine_after_failures", c.plugins.quarantine_after_failures}}},
             {"telemetry", {{"poll_interval_ms", c.telemetry.poll_interval_ms}}},
-            {"features", {{"notify", c.features.notify}, {"screen_approval", c.features.screen_approval}, {"files", c.features.files}}}};
+            {"features", {{"notify", c.features.notify}, {"screen_approval", c.features.screen_approval}, {"files", c.features.files}, {"discovery", c.features.discovery}}}};
 }
 
 namespace {
@@ -115,6 +115,7 @@ ConfigParse read(const json& input) {
     r.boolean("features", "notify", c.features.notify);
     r.boolean("features", "screen_approval", c.features.screen_approval);
     r.boolean("features", "files", c.features.files);
+    r.boolean("features", "discovery", c.features.discovery);
     for (auto it = j.begin(); it != j.end(); ++it)
         if (it.key() != "schema_version" && !config_to_json(Config{}).contains(it.key()))
             out.warnings.push_back("unknown config key '" + it.key() + "' ignored");

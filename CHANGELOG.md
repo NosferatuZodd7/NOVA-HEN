@@ -14,6 +14,11 @@ protocol version.
   look like a restart, so no safe mode; on the consoles that only matters for plugin autoload, which is Unsupported.
   **Build verified and automated tests only; needs hardware test.** Tests: `recovery_marker_from_an_earlier_boot_is_a_restart_not_a_crash`,
   `recovery_marker_of_an_older_version_still_means_unclean`.
+- Release workflow (`.github/workflows/release.yml`, `tools/release/make-release.sh`): from a tag
+  `v<version>[-suffix]`, runs the CI and assembles both ELFs with their `.sha256`, the licences, the third-party
+  notices and notes (hardware results from `docs/releases/<tag>.md`). Dry run unless the repository variable
+  `NOVA_PUBLISH_RELEASES` is `true`; then a pre-release after approval of the `release` Environment.
+  CI no longer runs on tag pushes by itself (the release workflow calls it).
 - Draft 1.2 (NOVA-SDK PROTOCOL.md §10, pin moved to `4480563`; **draft, not released, needs hardware
   test**; protocol v1.0 is not frozen by this):
   - `files.roots`, `files.list`, `files.stat` (`files.read`, scope `READ_FILES`,

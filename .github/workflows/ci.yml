@@ -53,9 +53,10 @@ jobs:
           python3 nova-sdk/conformance/run_with_bridge.py --conformance build-sdk/conformance/nova-conformance \
             -- --limits --revoke-self -- build/nova-bridge-host --port 0
           # Draft 1.2 features (off by default) turned on: console.notify and approval by on-screen code.
+          # Absolute fixture path: run_with_bridge.py starts the bridge in a temporary directory.
           python3 nova-sdk/conformance/run_with_bridge.py --conformance build-sdk/conformance/nova-conformance \
             -- --limits --revoke-self -- build/nova-bridge-host --port 0 \
-            --fixtures NOVA-HEN/fixtures/host/default.json --notify --screen-approval
+            --fixtures "$PWD/NOVA-HEN/fixtures/host/default.json" --notify --screen-approval
 
   sanitizers:
     runs-on: ubuntu-latest

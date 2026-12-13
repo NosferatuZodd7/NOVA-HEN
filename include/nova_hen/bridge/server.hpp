@@ -30,17 +30,27 @@ public:
     void stop();  // graceful: close 1001 to every client, join all threads
     std::uint16_t port() const { return bound_port_; }
 
+    // Self-heal: when the listening socket fails (poll reports an error on it, or accept() fails with an error
+    // that is not about one connection), it is closed and opened again on the same address and port, with
+    // backoff from 250 ms to 8 s. Meanwhile degraded() is true and says why (system.getHealth "listener").
+    bool degraded() const;
+    std::string degraded_reason() const;
+    // Tests: break the listening socket (shutdown) and make the next `failing_reopens` reopen attempts fail.
+    void inject_listener_failure(int failing_reopens);
+
 private:
     struct Conn;
+    Status open_listener(std::uint16_t port);
+    void reopen_listener(const std::string& why);
     void accept_loop();
     void serve(std::shared_ptr<Conn> c);
 
     Bridge& bridge_;
     Logger& log_;
     Options opts_;
-    int listen_fd_ = -1;
+    std::atomic<int> listen_fd_{-1};  // atomic: the test hook reads it while the accept thread reopens
     int wake_[2] = {-1, -1};
-    std::uint16_t bound_port_ = 0;
+    std::atomic<std::uint16_t> bound_port_{0};
     std::atomic<bool> stopping_{false};
     std::atomic<int> active_{0};
     std::thread accept_thread_;
@@ -51,6 +61,9 @@ private:
         std::shared_ptr<std::atomic<bool>> done;
     };
     std::list<Worker> workers_;
+    mutable std::mutex health_mu_;
+    std::string degraded_;              // empty: listening normally
+    std::atomic<int> failing_reopens_{0};  // tests only
 };
 
 }  // namespace nova::hen::bridge

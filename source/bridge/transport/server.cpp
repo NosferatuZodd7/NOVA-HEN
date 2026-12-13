@@ -91,25 +91,32 @@ BridgeServer::BridgeServer(Bridge& bridge, Logger& log, Options opts) : bridge_(
 
 BridgeServer::~BridgeServer() { stop(); }
 
-Status BridgeServer::start() {
+Status BridgeServer::open_listener(std::uint16_t port) {
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
-    addr.sin_port = htons(opts_.port);
+    addr.sin_port = htons(port);
     if (inet_pton(AF_INET, opts_.bind_address.c_str(), &addr.sin_addr) != 1)
         return Status::backend_error("invalid bind address " + opts_.bind_address);
-    listen_fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
-    if (listen_fd_ < 0) return Status::backend_error("socket() failed");
+    if (failing_reopens_ > 0 && failing_reopens_-- > 0) return Status::unavailable("simulated failure (test)");
+    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return Status::backend_error("socket() failed");
     int one = 1;
-    ::setsockopt(listen_fd_, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
-    if (::bind(listen_fd_, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0 || ::listen(listen_fd_, 16) != 0) {
+    ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    if (::bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0 || ::listen(fd, 16) != 0) {
         std::string err = std::strerror(errno);
-        ::close(listen_fd_);
-        listen_fd_ = -1;
-        return Status::unavailable("cannot listen on " + opts_.bind_address + ":" + std::to_string(opts_.port) + ": " + err);
+        ::close(fd);
+        return Status::unavailable("cannot listen on " + opts_.bind_address + ":" + std::to_string(port) + ": " + err);
     }
     socklen_t len = sizeof addr;
-    ::getsockname(listen_fd_, reinterpret_cast<sockaddr*>(&addr), &len);
+    ::getsockname(fd, reinterpret_cast<sockaddr*>(&addr), &len);
     bound_port_ = ntohs(addr.sin_port);
+    listen_fd_ = fd;
+    return ok_status();
+}
+
+Status BridgeServer::start() {
+    Status s = open_listener(opts_.port);
+    if (!s) return s;
     if (::pipe(wake_) != 0) return Status::backend_error("pipe() failed");
     stopping_ = false;
     accept_thread_ = std::thread([this] { accept_loop(); });
@@ -118,7 +125,7 @@ Status BridgeServer::start() {
 }
 
 void BridgeServer::stop() {
-    if (listen_fd_ < 0 || stopping_.exchange(true)) return;
+    if (wake_[1] < 0 || stopping_.exchange(true)) return;
     if (wake_[1] >= 0) (void)!::write(wake_[1], "x", 1);
     if (accept_thread_.joinable()) accept_thread_.join();
     bridge_.close_all(ws::close_code::GoingAway, "server shutting down");
@@ -128,7 +135,7 @@ void BridgeServer::stop() {
         workers.swap(workers_);
     }
     for (auto& w : workers) w.thread.join();
-    ::close(listen_fd_);
+    if (listen_fd_ >= 0) ::close(listen_fd_);
     listen_fd_ = -1;
     for (int& fd : wake_) {
         if (fd >= 0) ::close(fd);
@@ -137,14 +144,79 @@ void BridgeServer::stop() {
     log_.log(LogLevel::Info, "transport", "stopped");
 }
 
+bool BridgeServer::degraded() const {
+    std::lock_guard<std::mutex> lk(health_mu_);
+    return !degraded_.empty();
+}
+
+std::string BridgeServer::degraded_reason() const {
+    std::lock_guard<std::mutex> lk(health_mu_);
+    return degraded_;
+}
+
+void BridgeServer::inject_listener_failure(int failing_reopens) {
+    failing_reopens_ = failing_reopens;
+    if (listen_fd_ >= 0) ::shutdown(listen_fd_, SHUT_RDWR);  // accept() and poll() now report an error
+}
+
+// On the accept thread. Before, an error on the listening socket made the loop spin on it for ever (for
+// example after rest mode took the network away); now the socket is opened again, with backoff.
+void BridgeServer::reopen_listener(const std::string& why) {
+    ::close(listen_fd_);
+    listen_fd_ = -1;
+    const std::string what = "listener failed (" + why + "); opening it again";
+    {
+        std::lock_guard<std::mutex> lk(health_mu_);
+        degraded_ = what;
+    }
+    log_.log(LogLevel::Warn, "transport", what);
+    for (int wait_ms = 250; !stopping_; wait_ms = std::min(wait_ms * 2, 8000)) {
+        pollfd w{wake_[0], POLLIN, 0};
+        if (::poll(&w, 1, wait_ms) > 0) return;  // stop() was called
+        Status s = open_listener(bound_port_);  // the same port, also when it was ephemeral
+        if (s) {
+            {
+                std::lock_guard<std::mutex> lk(health_mu_);
+                degraded_.clear();
+            }
+            log_.log(LogLevel::Info, "transport", "listening again on " + opts_.bind_address + ":" + std::to_string(bound_port_));
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> lk(health_mu_);
+            degraded_ = what + ": " + s.message();
+        }
+    }
+}
+
 void BridgeServer::accept_loop() {
     while (!stopping_) {
+        if (listen_fd_ < 0) {
+            reopen_listener("not open");
+            continue;
+        }
         pollfd fds[2] = {{listen_fd_, POLLIN, 0}, {wake_[0], POLLIN, 0}};
-        if (::poll(fds, 2, 500) <= 0 || !(fds[0].revents & POLLIN)) continue;
+        if (::poll(fds, 2, 500) <= 0) continue;
+        if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+            reopen_listener("poll reported an error on the socket");
+            continue;
+        }
+        if (!(fds[0].revents & POLLIN)) continue;
         sockaddr_in peer{};
         socklen_t plen = sizeof peer;
         int fd = ::accept(listen_fd_, reinterpret_cast<sockaddr*>(&peer), &plen);
-        if (fd < 0) continue;
+        if (fd < 0) {
+            const int e = errno;
+            // About one connection, or out of descriptors or memory for now: keep the socket.
+            if (e == EINTR || e == EAGAIN || e == EWOULDBLOCK || e == ECONNABORTED || e == EPROTO) continue;
+            if (e == EMFILE || e == ENFILE || e == ENOBUFS || e == ENOMEM) {
+                pollfd w{wake_[0], POLLIN, 0};
+                (void)::poll(&w, 1, 200);  // no busy loop while the process is out of descriptors
+                continue;
+            }
+            reopen_listener(std::string("accept: ") + std::strerror(e));
+            continue;
+        }
         char ip[INET_ADDRSTRLEN] = "?";
         inet_ntop(AF_INET, &peer.sin_addr, ip, sizeof ip);
         if (active_.load() >= opts_.max_connections) {

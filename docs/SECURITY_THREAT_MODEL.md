@@ -203,6 +203,14 @@ directory a default FTP server does not serve. Guidance: do not run an open FTP
   `NOVA (<client>):`, display-safe, at most 120 code points and 3 notices per
   device in 30 s, so it cannot pass for a system message or the pairing
   toast; its text is not logged.
+- Listener self-heal (protocol 1.0 behaviour, no new capability): a listening
+  socket that fails (poll reports an error, or `accept()` fails other than
+  for one connection or for lack of descriptors) is closed and opened again
+  on the same address and port, with backoff from 250 ms to 8 s; the
+  `listener` health check is `degraded` meanwhile. It used to spin on the
+  broken socket. The same address means LAN access is never widened by a
+  reopen. Build verified and host-tested with an injected failure only; the
+  rest-mode run (HARDWARE_TEST_PLAN.md A8) is still to do.
 - Draft 1.2 `klog.read` (`READ_KERNEL_LOG`, privileged): the relay redacts
   each line (v1, as for `discovery.probe`) before it is kept, so the ring never
   holds an unredacted line; at most 2000 lines, one reconnect attempt every

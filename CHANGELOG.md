@@ -5,6 +5,13 @@ protocol version.
 
 ## Unreleased
 
+- NOVA Bridge self-heal: a listening socket that fails is opened again on the same address and port with
+  backoff (250 ms, doubling up to 8 s) instead of the accept loop spinning on it for ever; `system.getHealth` has
+  a `listener` check, `degraded` with the reason meanwhile. Transient `accept()` errors (one aborted
+  connection) keep the socket; running out of descriptors waits 200 ms instead of spinning. New test
+  `listener_reopens_after_a_failure_and_reports_degraded_meanwhile` (shutdown() on the socket, two failed
+  reopens). Not behind a flag: conformance only sees one more `ok` health check. **Build verified and host
+  tests only**; still needs the rest-mode hardware run (HARDWARE_TEST_PLAN.md A8).
 - Draft 1.2 klog relay aligned with NOVA-SDK PROTOCOL.md §10.2 (pin moved from `1638dfa` to `843ce4f`): each line
   is made valid UTF-8, cut to 4096 bytes and redacted (v1, `nova::protocol::redact_log_line`) before it enters the
   ring, so no unredacted line is ever held; `klog.read` says `redaction: "v1"`. Limits unchanged: 2000 lines,

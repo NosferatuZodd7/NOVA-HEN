@@ -44,6 +44,7 @@ public:
     Platform& platform() { return platform_; }
     ConfigStore& config() { return *config_; }
     std::uint16_t port() const { return server_ ? server_->port() : 0; }
+    bridge::BridgeServer* server() { return server_.get(); }
     bool safe_mode() const { return recovery_->safe_mode(); }
     const std::string& data_dir() const { return opts_.data_dir; }
 

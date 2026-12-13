@@ -128,6 +128,11 @@ Outcome<std::unique_ptr<Runtime>> Runtime::create(Platform platform, RuntimeOpti
                                           : HealthCheck{"storage", HealthStatus::Ok, "data dir has free space"};
     });
     diag.add_check([self] {
+        if (!self->server_) return HealthCheck{"listener", HealthStatus::Ok, "no network listener in this process"};
+        return self->server_->degraded() ? HealthCheck{"listener", HealthStatus::Degraded, self->server_->degraded_reason()}
+                                         : HealthCheck{"listener", HealthStatus::Ok, "listening"};
+    });
+    diag.add_check([self] {
         return self->bridge_ && !self->bridge_->rng_ok()
                    ? HealthCheck{"rng", HealthStatus::Failing, "no secure random source: pairing and login refused"}
                    : HealthCheck{"rng", HealthStatus::Ok, "secure random source works"};

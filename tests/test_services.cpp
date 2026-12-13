@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Plugin health/quarantine, update staging, recovery, telemetry, storage,
 // game context and host-platform outcomes.
+#include <arpa/inet.h>
 #include <fcntl.h>
+#include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <chrono>
 #include <filesystem>
+#include <thread>
 
 #include <nova/protocol/crypto.hpp>
 
@@ -244,6 +248,51 @@ TEST(copy_that_cannot_bind_leaves_the_running_marker) {
     CHECK(path_exists(d.path + "/.running"));  // the running copy's crash detection survives
     first->stop();
     CHECK(!path_exists(d.path + "/.running"));
+}
+
+// Self-heal: a broken listening socket is opened again on the same port, with system.getHealth "degraded"
+// meanwhile (the failure is injected: shutdown() on the socket, then two failed reopen attempts).
+TEST(listener_reopens_after_a_failure_and_reports_degraded_meanwhile) {
+    nht::TempDir d;
+    RuntimeOptions ro;
+    ro.data_dir = d.path;
+    ro.port = 0;
+    auto made = Runtime::create(host_platform(d.path), ro);
+    REQUIRE(made.is_ok());
+    auto& rt = *made.value();
+    REQUIRE(rt.start_server().is_ok());
+    const std::uint16_t port = rt.port();
+    auto connects = [port] {
+        const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_port = htons(port);
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        const bool ok = ::connect(fd, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0;
+        ::close(fd);
+        return ok;
+    };
+    auto listener = [&rt] {
+        const json h = rt.diagnostics().health();
+        for (const auto& c : h["checks"])
+            if (c["id"] == "listener") return c;
+        return json();
+    };
+    auto wait_for = [](auto cond) {
+        for (int i = 0; i < 1000 && !cond(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        return cond();
+    };
+    CHECK(connects());
+    CHECK_EQ(listener()["status"], "ok");
+    rt.server()->inject_listener_failure(2);
+    REQUIRE(wait_for([&] { return rt.server()->degraded(); }));
+    CHECK_EQ(listener()["status"], "degraded");
+    CHECK_EQ(rt.diagnostics().health()["status"], "degraded");
+    REQUIRE(wait_for([&] { return !rt.server()->degraded(); }));  // after about 250 + 500 + 1000 ms
+    CHECK_EQ(rt.port(), port);
+    CHECK(connects());
+    CHECK_EQ(listener()["status"], "ok");
+    rt.stop();
 }
 
 TEST(telemetry_quality_is_explicit) {

@@ -5,6 +5,17 @@ protocol version.
 
 ## Unreleased
 
+- Transport, closing behaviour changed: the bridge no longer shuts down both directions and closes at once.
+  After its last answer (a close frame such as 1009, 1002, 1003, 1007, 1008 or 1001, or an HTTP error) it
+  shuts down only its send side (`SHUT_WR`), reads and drops what the client still sends until the client
+  closes, 2 s or 1 MiB, whichever comes first, then closes. Closing with unread data sent a reset, and the
+  client could lose the close frame or the HTTP answer. The limits are per connection, so the total is bounded
+  by `max_connections`; while stopping the drain is cut to 500 ms, so `stop()` stays within about 2 s. The 503
+  for a connection over the limit (with `Retry-After`) does only a short read on the accept thread (at most
+  50 ms and 16 KiB) before closing, so refused connections cannot hold up accepting. Tests:
+  `oversized_frame_sent_in_pieces_gets_1009_without_a_reset`, `refused_connection_gets_503_and_an_orderly_end`
+  (both failed before the change). **Build verified and host tests only**: pairing and events still have to
+  be repeated on a real PS4.
 - Recovery: `/data/nova/.running` now records when the machine started (wall clock minus the monotonic clock). A
   marker from an earlier start means the run was ended by a restart, which is the only way to stop NOVA on a
   console: no safe mode, an info line instead. An unclean end within the same boot, or a marker from an older

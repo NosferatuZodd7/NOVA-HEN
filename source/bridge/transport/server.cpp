@@ -11,7 +11,9 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
+#include <chrono>
 #include <cstring>
 
 #include <nova/protocol/version.hpp>
@@ -36,6 +38,32 @@ bool send_all(int fd, const std::string& data) {
     }
     return true;
 }
+
+// Closing a socket with unread data sends a reset, and the peer may then lose our last answer (a
+// close frame, an HTTP error). So: shut down the send side only, read and drop what the peer still
+// sends until it closes or a limit is reached, then close. Limits are per connection.
+constexpr int kDrainMs = 2000;
+constexpr int kDrainWhileStoppingMs = 500;  // keeps stop() near its ~2 s budget
+constexpr std::size_t kDrainBytes = 1 << 20;
+
+void drain_and_close(int fd, int max_ms, std::size_t max_bytes, const std::atomic<bool>* stopping) {
+    ::shutdown(fd, SHUT_WR);
+    const auto start = std::chrono::steady_clock::now();
+    char tmp[16384];
+    std::size_t total = 0;
+    while (total < max_bytes) {
+        const auto limit = std::chrono::milliseconds(stopping && *stopping ? std::min(max_ms, kDrainWhileStoppingMs) : max_ms);
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(start + limit - std::chrono::steady_clock::now()).count();
+        if (left <= 0) break;
+        pollfd p{fd, POLLIN, 0};
+        if (::poll(&p, 1, static_cast<int>(std::min<long long>(left, 100))) == 0) continue;
+        ssize_t n = ::recv(fd, tmp, std::min(sizeof tmp, max_bytes - total), 0);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        total += static_cast<std::size_t>(n);
+    }
+    ::close(fd);
+}
 }  // namespace
 
 struct BridgeServer::Conn : IConnection {
@@ -53,7 +81,8 @@ struct BridgeServer::Conn : IConnection {
         std::lock_guard<std::mutex> lk(send_mu);
         if (closed.exchange(true)) return;
         (void)send_all(fd, ws::encode_close(ws::Role::Server, code, reason));
-        ::shutdown(fd, SHUT_RDWR);  // wakes the reader thread
+        // Send side only (see drain_and_close); the reader sees `closed` within its 500 ms poll.
+        ::shutdown(fd, SHUT_WR);
     }
     std::string remote_address() const override { return remote; }
 };
@@ -121,7 +150,9 @@ void BridgeServer::accept_loop() {
         if (active_.load() >= opts_.max_connections) {
             auto resp = ws::make_http_error(503, "too many connections");  // PROTOCOL.md 1: with Retry-After (s)
             (void)send_all(fd, resp.insert(resp.find("\r\n") + 2, "Retry-After: 1\r\n"));
-            ::close(fd);
+            // On the accept thread: only a short read of the request that already arrived, so a
+            // flood of refused connections cannot hold up accepting.
+            drain_and_close(fd, 50, 16 * 1024, nullptr);
             log_.log(LogLevel::Warn, "transport", std::string("rejected connection from ") + ip + ": limit reached");
             continue;
         }
@@ -145,9 +176,9 @@ void BridgeServer::accept_loop() {
                                 serve(c);
                                 {
                                     std::lock_guard<std::mutex> lk2(c->send_mu);
-                                    c->closed = true;
-                                    ::close(c->fd);
+                                    c->closed = true;  // no more sends from other threads
                                 }
+                                drain_and_close(c->fd, kDrainMs, kDrainBytes, &stopping_);
                                 --active_;
                                 *done = true;
                             }),

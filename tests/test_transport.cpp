@@ -7,6 +7,11 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <thread>
+
 #include <nova/protocol/websocket.hpp>
 
 #include "nova_hen_test.hpp"
@@ -125,6 +130,41 @@ TEST(oversized_frame_closes_1009) {
     server.stop();
 }
 
+// A client still sending the rest of an oversized frame gets its 1009 and an orderly end, not a reset:
+// the bridge shuts down only its send side and drains (bounded) before it closes.
+TEST(oversized_frame_sent_in_pieces_gets_1009_without_a_reset) {
+    nht::Env env;
+    REQUIRE(env.rt != nullptr);
+    bridge::BridgeServer server(env.bridge(), env.rt->log(), {"127.0.0.1", 0, 8, 2000});
+    REQUIRE(server.start().is_ok());
+    RawWs c;
+    REQUIRE(c.connect(server.port()));
+    REQUIRE(c.next().has_value());  // hello
+    const std::string frame = ws::encode_message(ws::Role::Client, ws::Opcode::Text, std::string(600 * 1024, 'x'));
+    std::atomic<int> send_errors{0};
+    std::thread sender([&] {
+        for (std::size_t off = 0; off < frame.size(); off += 16 * 1024) {
+            const std::size_t len = std::min<std::size_t>(16 * 1024, frame.size() - off);
+            if (::send(c.fd, frame.data() + off, len, MSG_NOSIGNAL) != static_cast<ssize_t>(len)) ++send_errors;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+    });
+    std::optional<ws::Message> m;
+    while ((m = c.next(3000)) && m->opcode != ws::Opcode::Close) {
+    }
+    sender.join();
+    REQUIRE(m.has_value());
+    CHECK_EQ(m->close_code, 1009);
+    CHECK_EQ(send_errors.load(), 0);  // the rest of the frame was drained, not answered with a reset
+    char tmp[4096];
+    ssize_t n = 1;
+    while (n > 0 && c.readable(2000)) n = ::recv(c.fd, tmp, sizeof tmp, 0);
+    CHECK_EQ(n, 0);  // orderly end after the close frame
+    const auto t0 = std::chrono::steady_clock::now();
+    server.stop();  // the client never closes: the drain is cut short
+    CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(2500));
+}
+
 TEST(binary_frame_and_bad_path_are_rejected) {
     nht::Env env;
     REQUIRE(env.rt != nullptr);
@@ -174,6 +214,28 @@ TEST(connection_limit_and_graceful_shutdown) {
     REQUIRE(m.has_value());
     CHECK_EQ(m->close_code, 1001);
     CHECK_EQ(env.bridge().connection_count(), 0);
+}
+
+// Over the limit: the 503 and its Retry-After arrive, followed by an orderly end rather than a reset
+// (the request is read before the socket is closed).
+TEST(refused_connection_gets_503_and_an_orderly_end) {
+    nht::Env env;
+    REQUIRE(env.rt != nullptr);
+    bridge::BridgeServer server(env.bridge(), env.rt->log(), {"127.0.0.1", 0, 1, 2000});
+    REQUIRE(server.start().is_ok());
+    RawWs a;
+    REQUIRE(a.connect(server.port()));
+    for (int i = 0; i < 5; ++i) {
+        RawWs c;
+        CHECK(!c.connect(server.port(), "/nova/v1", "X-Pad: " + std::string(4000, 'p') + "\r\n"));
+        CHECK(c.http.find("503") != std::string::npos);
+        CHECK(c.http.find("Retry-After: 1\r\n") != std::string::npos);  // PROTOCOL.md 1
+        char tmp[4096];
+        ssize_t n = 1;
+        while (n > 0 && c.readable(2000)) n = ::recv(c.fd, tmp, sizeof tmp, 0);
+        CHECK_EQ(n, 0);
+    }
+    server.stop();
 }
 
 TEST(transport_ticks_close_an_idle_connection) {

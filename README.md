@@ -77,7 +77,7 @@ The same with `ps4` and `PS4_PAYLOAD_SDK`. SDK releases, versions and checksums 
 (any activator); one partial run on a PS4 so far, none on a PS5. The file names keep the legacy `nova-hen-` prefix. It keeps its data in `/data/nova`, listens on port 7710 on
 `127.0.0.1` unless `bridge.lan_enabled` is set in `/data/nova/config.json`, prints the pairing code on its
 standard output only while that is the loader's connection (otherwise pairing is refused), then also shows it as
-an on-screen toast while that pairing is pending (v1.1, needs hardware test before release), and never grants `MANAGE_PLUGINS` or `ADMIN_OPERATIONS` (there is no console approval prompt).
+an on-screen toast while that pairing is pending (v1.1; seen on a PS4 home screen, not yet tested on PS5 or during a game), and never grants `MANAGE_PLUGINS` or `ADMIN_OPERATIONS` (there is no console approval prompt).
 
 ## Layout
 

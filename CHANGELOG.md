@@ -5,6 +5,11 @@ protocol version.
 
 ## Unreleased
 
+- Hardware test (PS4, nexHEN v1.05, firmware 11.00, ELF of `a79baaa`): A13 passed from the home screen. The
+  toast showed the same code as the loader's output, `nova.log` said `pairing toast: request returned 0x00000000`,
+  and the toast did not stay in the notification list. Not yet tested: during a game, an expired pairing, PS5.
+  Docs updated (HARDWARE_TEST_PLAN.md section 10, CAPABILITY_FEASIBILITY.md §4.8, COMPATIBILITY_MATRIX.md,
+  SECURITY_THREAT_MODEL.md, README). No code change.
 - NOVA-SDK pin moved from `4480563` to `127d6fb` (`NOVA_SDK_COMMIT`, CI `NOVA_SDK_REF`); the
   `nova-watch-windows` job now uses the common ref instead of its own. The SDK commits in between add the
   Winsock TCP transport and `BCryptGenRandom` as the Windows random source, make the client's `receive()` wait in

@@ -46,7 +46,7 @@ of every v1 Bridge). Status words:
 |---|---|---|---|---|---|
 | Find the Bridge (port 7710, `/nova/v1`) | `events.hello` | implemented (host-sim) | build-only | build-only | `transport.*`, `hello.*` |
 | Console identity before pairing (`platform`, `bridge_version`, `protocol_version`) | `system.info` | implemented (host-sim) | build-only | build-only | `system.info_prelogin_reduced` |
-| Pairing with the 6-digit code | — (`auth.pair.begin`, `auth.pair.complete`) | implemented (host-sim) | build-only; code on the payload's stdout, only while that is the loader's connection, else pairing is refused (`CAPABILITY_UNAVAILABLE`); then also an on-screen toast (needs hardware test before release) | build-only; same as PS4 | `pairing.*`, `limits.unknown_pairing_not_counted` |
+| Pairing with the 6-digit code | — (`auth.pair.begin`, `auth.pair.complete`) | implemented (host-sim) | build-only; code on the payload's stdout, only while that is the loader's connection, else pairing is refused (`CAPABILITY_UNAVAILABLE`); then also an on-screen toast (PS4: shown on the home screen in one run, not kept in the notification list; during a game not tested) | build-only; same as PS4 (toast not tested on PS5) | `pairing.*`, `limits.unknown_pairing_not_counted` |
 | Login, per-message MAC | — (`auth.login`) | implemented (host-sim) | build-only | build-only | `login.*`, `mac.*`, `seq.*` |
 | Capability manifest | `system.capabilities` | implemented (host-sim) | build-only | build-only | `capabilities.*` |
 | Console identity after login (`firmware`, `provider`, `compatibility`) | `system.info` | implemented (host-sim) | build-only; `firmware` absent (Unsupported), target `unlisted` | build-only; same | `system.info_full` |
@@ -181,7 +181,7 @@ standard-output path. It reads and writes no device secret or credential store.
 | `IEventSource` | fixture | no platform events | no platform events |
 | `IFilesProvider` (draft 1.2) | fixture roots, `${FILES_DIR}` sample tree | roots `/mnt/usb0..7` (mount point); hides the activators' folders; POSIX only (`lstat`, `realpath`, `open` with `O_NOFOLLOW`, `opendir`/`readdir`/`dirfd`), needs hardware test | same, implemented separately |
 | `IKlogProvider` (draft 1.2) | fixture port or `--klog-port` | port 3232 on 127.0.0.1 (`socket`, `connect`, `poll`, `recv`), needs hardware test | same, implemented separately |
-| `INotifier` | callback; approver optional; toast test double | pairing code on the payload's stdout, then a toast (exception above; needs hardware test before release); privileged scopes refused | same |
+| `INotifier` | callback; approver optional; toast test double | pairing code on the payload's stdout, then a toast (exception above; seen on a PS4 home screen in one run); privileged scopes refused | same (toast not tested on PS5) |
 
 "Unsupported" on a console means no function for it is declared in the
 payload SDK's public headers, or the NOVA Runtime has not implemented it yet. It is
@@ -202,8 +202,8 @@ which is not Device verification.
   loader did, and pairing worked; the code was not in `nova.log`). Not written
   to klog (klog not checked yet). After
   that it is also shown as an on-screen toast while the pairing is pending
-  (needs hardware test before release: whether it shows during games and
-  whether it stays in the console's notification list are unknown).
+  (PS4 run: shown on the home screen and not kept in the notification list;
+  whether it shows during games, and PS5, are not tested).
 - Randomness comes from `/dev/urandom` (NOVA-SDK). The Bridge probes it at
   start. If it cannot read it (then or later), the Bridge still runs but answers
   `auth.pair.begin`, `auth.pair.complete` and `auth.login` with

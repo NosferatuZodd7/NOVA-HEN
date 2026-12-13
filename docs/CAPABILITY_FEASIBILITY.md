@@ -990,7 +990,8 @@ The ConsoleProvider contract asks for more than the documented part: it lists `l
 **Finding.**
 - **Documented by the SDK.** v0.9 stub-exports `sceKernelSendNotificationRequest` from libkernel.so and libkernel_sys.so. The SDK's own hello_world sample declares the prototype and a request structure (45 reserved bytes, then a 3075-byte message) and calls it to show a toast. A plain-text on-screen toast therefore uses only public SDK API documented by an SDK sample.
 - **Done in v1.1, build verified only (needs hardware test before release).** Approved as a per-function exception (docs/COMPATIBILITY_MATRIX.md, "Per-function exceptions to the header rule"). After the Notifier has written the pairing code to stdout (still required, unchanged), it shows the same code as a plain toast, declared as in the hello_world sample. The call runs on a detached thread, never on the Bridge thread, at most one in flight, once per pairing, and only while that pairing is pending; a busy or failed call is dropped and stdout remains the only path. The code is never logged. The rich PS5 path is not used.
-- **Not done yet.** Any run on a console: whether the toast appears, whether notification settings or a running game suppress it, and whether it stays in the notification list after the pairing ends. Client-visible notifications (no v1 method) remain out of scope.
+- **PS4, one run (nexHEN v1.05, firmware 11.00; HARDWARE_TEST_PLAN.md A13).** The toast appeared on the home screen, the call returned 0, and it did not stay in the notification list. Two earlier rounds with the same call showed no toast; the cause is not known.
+- **Not done yet.** PS5; a toast during a game or with notifications silenced; a pairing left to expire. Client-visible notifications (no v1 method) remain out of scope.
 - **Icons.** Icon fields are known only from providers, and they are optional.
 
 **Evidence.**
@@ -1019,7 +1020,7 @@ The ConsoleProvider contract asks for more than the documented part: it lists `l
 - **Content.** Text only, per the sample. Icon fields are provider-only.
 - **Delivery.** There is no delivery acknowledgement. The call can block (ProsperoMgr @231363b: src/source/backend/src/notify.cpp:196, paraphrase: a bounded queue drops the oldest entry if the call wedges), so it must run off the Bridge thread.
 - **Spoofing.** Client text can imitate system messages. It needs a "NOVA" and client-name prefix, sanitising and rate limiting.
-- **Visibility.** The toast is visible to anyone at the screen and in broadcasts or Remote Play. Whether notification settings suppress it during games is unknown, and so is whether it persists in the notification list (relevant for a pairing code).
+- **Visibility.** The toast is visible to anyone at the screen and in broadcasts or Remote Play. Whether notification settings suppress it during games is unknown. On PS4 (one run) it did not persist in the notification list; on PS5 that is unknown.
 - **Not a confirmation.** It returns no answer.
 
 **Activator dependency.** Only in that the loader hosts the process. No activator-specific step appears in any source.
@@ -1596,7 +1597,7 @@ Never called, although exported, because they change console state outside NOVA'
 2. **Rights.** Under the rights current loaders give payloads (GoldHEN, nexHEN, etaHEN, elfldr), does the system installer accept `sceAppInstUtilAppInstallPkg` (PS4) and `sceAppInstUtilInstallByPackage` (PS5), and the uninstall and cancel calls? If not, these become C for NOVA. Only hardware can answer.
 3. **Clean-room prototypes.** May NOVA write its own declarations for the installer structures without relying on GPL headers? Who reviews them?
 4. **Approval route.** Is "approval by a code shown on the TV" acceptable, at pairing and per operation (§5.4a)? The code is visible to Remote Play viewers and broadcasts, and a suppressed toast blocks approval. The undocumented dialog exports (`sceSystemModalDialogOpen`, `sceImeDialogInit`, `sceShellCoreUtilShowErrorDialog`, `sceApplicationSpawnCommonDialog`) are not recommended.
-5. **Notification behaviour.** Do toasts persist in the notification list (PS4: unknown; PS5: `isLogged` is inferred from a parameter name only)? Do they show during games or with notifications silenced? Should the pairing code use the plain path only?
+5. **Notification behaviour.** Do toasts persist in the notification list (PS4, plain toast: no, in one run; PS5: `isLogged` is inferred from a parameter name only)? Do they show during games or with notifications silenced? Should the pairing code use the plain path only?
 6. **Bytes on the Bridge.** For `files.read` and `files.write`: amend §1 (nova-sdk: docs/PROTOCOL.md:23, :38) for bounded chunks, use a separate transport, or allow only server-side copies?
 7. **Storage rule.** NOVA-HEN: docs/ARCHITECTURE.md:105 keeps all writes in /data/nova. Allow writes to allow-listed roots for file writes and save restores? What is the size limit for staged packages?
 8. **Roots.** Which roots (/data minus exclusions, /user/data, /mnt/usb0-7, /mnt/ext0-1), and which are writable?

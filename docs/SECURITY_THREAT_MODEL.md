@@ -86,15 +86,17 @@ What the NOVA Runtime does, on the PS4 and PS5 builds:
   second line of defence. Logs are echoed to standard error, which some loaders
   forward to klog: they never hold the code;
 - the code is in no protocol message, diagnostic report or file;
-- v1.1 (needs hardware test before release): once printed, the code is also
+- v1.1 (PS4: seen on the home screen in one run; PS5 and during games not
+  tested): once printed, the code is also
   shown as an on-screen toast (`sceKernelSendNotificationRequest`, see
   COMPATIBILITY_MATRIX.md, per-function exceptions). It does not replace
   standard output and does not change when pairing is refused. It is sent once
   per pairing, off the Bridge thread, only while that pairing is pending; a
   blocked or failed call is dropped. Anyone who can see the screen, a broadcast
   or a Remote Play stream sees the code, and the toast may stay in the
-  console's notification list after the pairing ended (unverified; the code is
-  single use and short-lived, so a stale one completes nothing).
+  console's notification list after the pairing ended (PS4, one run: it did
+  not; PS5 unverified; the code is single use and short-lived, so a stale one
+  completes nothing).
 
 What it cannot control: what the loader on the console does with that
 connection (a loader that also copies payload output to klog or to its own log

@@ -21,6 +21,13 @@ bool rng_works() {
     unsigned char b[32];
     return P::random_bytes(b, sizeof b);
 }
+
+bool past_deadline(const std::optional<std::uint32_t>& deadline_ms, std::int64_t elapsed_ms) {
+    return deadline_ms && elapsed_ms > static_cast<std::int64_t>(*deadline_ms);
+}
+P::Response deadline_exceeded(const std::string& id) {
+    return P::Response::failure(id, ErrorInfo::make(ErrorCode::DeadlineExceeded, "deadline passed"));
+}
 }  // namespace
 
 struct Bridge::Session {
@@ -43,6 +50,13 @@ struct Bridge::Session {
     std::int64_t idle_from = 0;  // before login: start of the 30 s idle period (§1)
     std::vector<std::string> subs;
     TokenBucket bucket;
+    struct Waiting {
+        std::string request_id;
+        std::optional<std::uint32_t> deadline_ms;
+        std::int64_t start;
+        decltype(RpcContext::later) answer;
+    };
+    std::vector<Waiting> waiting;  // executed requests whose answer is not there yet
 };
 
 namespace {
@@ -116,26 +130,55 @@ void Bridge::end_expired(Session& s, const std::optional<std::string>& request_i
     s.conn->close(P::ws::close_code::PolicyViolation, "expired");
 }
 
-void Bridge::tick(std::uint64_t conn_id) {
+bool Bridge::send_ready(Session& s) {
+    std::vector<P::Response> ready;
+    bool more;
+    {
+        std::lock_guard<std::mutex> lk(s.mu);
+        const std::int64_t now = d_.clock.mono_ms();
+        for (auto it = s.waiting.begin(); it != s.waiting.end();) {
+            const bool late = past_deadline(it->deadline_ms, now - it->start);
+            auto a = late ? std::nullopt : it->answer();
+            if (!late && !a) {
+                ++it;
+                continue;
+            }
+            ready.push_back(late ? deadline_exceeded(it->request_id)
+                            : *a ? P::Response::success(it->request_id, std::move(a->value()))
+                                 : P::Response::failure(it->request_id, to_error(a->code(), a->message())));
+            it = s.waiting.erase(it);
+        }
+        more = !s.waiting.empty();
+    }
+    for (const auto& r : ready) send(s, r);
+    return more;
+}
+
+bool Bridge::tick(std::uint64_t conn_id) {
     auto s = find(conn_id);
-    if (!s) return;
+    if (!s) return false;
     const std::int64_t now = d_.clock.mono_ms();
     std::unique_lock<std::mutex> lk(s->mu);
-    if (s->closed || s->expired) return;
+    if (s->closed || s->expired) return false;
     if (s->authenticated) {
-        if (now < s->expires_mono) return;
-        s->authenticated = false;
-        s->expired = true;
+        const bool live = now < s->expires_mono;
+        if (!live) {
+            s->authenticated = false;
+            s->expired = true;
+        }
         lk.unlock();
-        return end_expired(*s, std::nullopt);  // unsolicited: id null
+        if (live) return send_ready(*s);
+        end_expired(*s, std::nullopt);  // unsolicited: id null
+        return false;
     }
     if (auth_.pairing_pending_on(conn_id)) {
         s->idle_from = now;  // the 30 s start again when the pairing ends
-        return;
+        return false;
     }
-    if (now - s->idle_from < kPreLoginIdleMs) return;
+    if (now - s->idle_from < kPreLoginIdleMs) return false;
     lk.unlock();
     s->conn->close(P::ws::close_code::PolicyViolation, "idle");
+    return false;
 }
 
 Status Bridge::init() { return auth_.load(); }
@@ -500,7 +543,7 @@ void Bridge::on_text(std::uint64_t conn_id, const std::string& text) {
         s->conn->close(P::ws::close_code::PolicyViolation, "expired");
         return;
     }
-    if (s->in_flight.load() > static_cast<int>(P::kMaxInFlight)) {
+    if (static_cast<std::size_t>(s->in_flight.load()) + s->waiting.size() > P::kMaxInFlight) {
         lk.unlock();
         return send(*s, P::Response::failure(rid, ErrorInfo::make(ErrorCode::RateLimited, "more than 64 requests in flight",
                                                                    {{"retry_after_ms", 100}})));
@@ -593,8 +636,12 @@ void Bridge::on_text(std::uint64_t conn_id, const std::string& text) {
 
     const std::int64_t start = d_.clock.mono_ms();
     P::Response r = rpc_.dispatch(ctx);
-    if (req.deadline_ms && d_.clock.mono_ms() - start > static_cast<std::int64_t>(*req.deadline_ms))
-        r = P::Response::failure(req.id, ErrorInfo::make(ErrorCode::DeadlineExceeded, "deadline passed"));
+    if (ctx.later) {
+        lk.lock();
+        s->waiting.push_back({req.id, req.deadline_ms, start, std::move(ctx.later)});
+        return;
+    }
+    if (past_deadline(req.deadline_ms, d_.clock.mono_ms() - start)) r = deadline_exceeded(req.id);
     if (!r.ok && r.error.code == ErrorCode::Internal)
         d_.log.log(LogLevel::Error, "rpc", "internal error in " + req.method, cid);
     send(*s, r);

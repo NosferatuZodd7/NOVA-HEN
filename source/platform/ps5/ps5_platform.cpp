@@ -17,11 +17,13 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <optional>
 #include <vector>
 
 #include "nova_hen/bridge/bridge.hpp"
 #include "nova_hen/common/fs.hpp"
 #include "nova_hen/platform/pairing_toast.hpp"
+#include "nova_hen/services/disk_space.hpp"
 
 // On-screen toast. Not declared in any ps5-payload-sdk header: declared here exactly as the SDK's
 // samples/hello_world/main.c:21-27 does, and approved as a per-function exception
@@ -45,6 +47,19 @@ ProviderSupport unsupported() { return {false, false, {kNoHeaderApi}}; }
 ProviderSupport supported(std::vector<std::string> limitations) {
     limitations.push_back("not verified on PS5 hardware");
     return {true, true, std::move(limitations)};
+}
+
+// The only statfs() call and the only reader of its numbers here; disk_bytes() turns them into bytes.
+int read_place(const std::string& place, DiskStat& out) {
+    struct statfs s {};
+    if (statfs(place.c_str(), &s) != 0) return errno;
+    out = {std::string(s.f_mntonname, ::strnlen(s.f_mntonname, sizeof s.f_mntonname)), s.f_bsize, s.f_blocks, s.f_bavail};
+    return 0;
+}
+
+std::optional<DiskBytes> place_bytes(const std::string& place) {
+    DiskStat s;
+    return read_place(place, s) == 0 ? disk_bytes(s) : std::nullopt;
 }
 
 class Info final : public IPlatformInfo {
@@ -106,9 +121,8 @@ public:
     std::vector<StorageRoot> roots() const override { return {root_}; }
     Outcome<std::uint64_t> free_bytes(const std::string& id) const override {
         if (id != root_.id) return Outcome<std::uint64_t>::denied("root not allow-listed");
-        struct statfs s {};
-        if (statfs(root_.path.c_str(), &s) != 0) return Outcome<std::uint64_t>::unavailable("statfs failed");
-        return Outcome<std::uint64_t>::ok(static_cast<std::uint64_t>(s.f_bavail) * static_cast<std::uint64_t>(s.f_bsize));
+        const auto b = place_bytes(root_.path);
+        return b ? Outcome<std::uint64_t>::ok(b->free) : Outcome<std::uint64_t>::unavailable("statfs gave no usable numbers");
     }
 
 private:
@@ -170,9 +184,8 @@ public:
     }
     std::vector<std::string> hidden() const override { return {"/data/GoldHEN", "/user/data/GoldHEN", "/data/etaHEN", "/user/data/etaHEN"}; }
     std::optional<std::uint64_t> free_bytes(const std::string& path) const override {
-        struct statfs s {};
-        if (statfs(path.c_str(), &s) != 0) return std::nullopt;
-        return static_cast<std::uint64_t>(s.f_bavail) * static_cast<std::uint64_t>(s.f_bsize);
+        const auto b = place_bytes(path);
+        return b ? std::optional<std::uint64_t>(b->free) : std::nullopt;
     }
 };
 
@@ -185,12 +198,7 @@ public:
         return supported({"draft 1.2: not released, needs hardware test", "off unless features.disk_space is true in the config",
                           "free and total bytes of the internal disk, the external one and USB drives; not the M.2"});
     }
-    int stat_place(const std::string& place, DiskStat& out) const override {
-        struct statfs s {};
-        if (statfs(place.c_str(), &s) != 0) return errno;
-        out = {std::string(s.f_mntonname, ::strnlen(s.f_mntonname, sizeof s.f_mntonname)), s.f_bsize, s.f_blocks, s.f_bavail};
-        return 0;
-    }
+    int stat_place(const std::string& place, DiskStat& out) const override { return read_place(place, out); }
 };
 
 // Draft 1.2 (nova-sdk PROTOCOL.md §10.5), not released, needs a hardware test. Reads the fixed sysctl list of

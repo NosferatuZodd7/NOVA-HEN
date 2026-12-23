@@ -5,12 +5,14 @@
 
 #include <stdlib.h>
 
+#include <chrono>
 #include <filesystem>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <nova/protocol/auth.hpp>
@@ -76,7 +78,8 @@ struct Env {
     std::unique_ptr<nova::hen::Runtime> rt;
 
     explicit Env(std::string fixture = fixture_path(), int klog_port = -1,
-                 std::optional<nova::hen::Config::Features> features = std::nullopt) {
+                 std::optional<nova::hen::Config::Features> features = std::nullopt,
+                 std::shared_ptr<nova::hen::IDisksProvider> disks = nullptr) {  // null: the fixture's
         using namespace nova::hen;
         host::HostOptions ho;
         ho.fixture_path = std::move(fixture);
@@ -98,6 +101,7 @@ struct Env {
             if (line.size() > 6 && line.find("PAIRING CODE ") == line.size() - 19) last_screen_code = line.substr(line.size() - 6);
         };
         auto p = host::make_host_platform(ho);
+        if (disks) p.value().disks = std::move(disks);
         RuntimeOptions ro;
         ro.features = features;
         ro.data_dir = dir.path;
@@ -140,6 +144,22 @@ public:
         r.idempotency_key = idem;
         std::string text = logged_in ? nova::protocol::sign_request(r, ++seq, key) : nova::protocol::encode(r);
         return send_raw(text, r.id);
+    }
+    // The same for a method whose answer may come from a later tick (RpcContext::later).
+    json call_and_wait(const std::string& method, json params) {
+        json r = call(method, std::move(params));
+        const std::string rid = "r-" + std::to_string(n_);
+        for (int i = 0; i < 500 && (!r.is_object() || r["id"] != rid); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            b_.tick(id);
+            r = response(rid);
+        }
+        return r;
+    }
+    json response(const std::string& rid) const {
+        for (auto& m : conn->messages())
+            if (m.contains("status") && m["id"] == rid) return m;
+        return {};
     }
     static std::string code_of(const json& resp) { return resp.value("status", "") == "error" ? resp["error"]["code"].get<std::string>() : "OK"; }
 

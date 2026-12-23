@@ -108,7 +108,12 @@ In the order of PROTOCOL.md §3.1:
   get HTTP 503 with `Retry-After: 1`; an upgrade request with an `Origin`
   header gets HTTP 403). Each connection thread calls `Bridge::tick` about
   twice a second: it ends an expired session and closes a connection idle for
-  30 s before login (unless a pairing begun on it is pending);
+  30 s before login (unless a pairing begun on it is pending). A handler that
+  has to wait for a disk leaves `RpcContext::later`, and the same tick, then
+  every 10 ms, sends its answer; the connection goes on with other requests;
+- `storage.getSpace`: at most one detached thread per disk, for the length of
+  one `statfs()`. It holds only shared state, so one that never returns does not
+  hold up the shutdown;
 - one JobManager worker thread;
 - event delivery runs on the publishing thread (job worker, connection thread or
   platform event source); connection writes are serialized per connection, and

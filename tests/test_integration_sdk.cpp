@@ -142,5 +142,58 @@ TEST(sdk_client_disk_space) {
     }
 }
 
+// Over TCP, on one connection: a drive that never answers delays no other disk, and the server stops with it hung.
+TEST(sdk_client_disk_space_with_a_stuck_drive) {
+    struct StuckUsb final : nova::hen::IDisksProvider {
+        std::atomic<bool> released{false};
+        mutable std::atomic<bool> returned{false};
+        nova::hen::ProviderSupport support() const override { return {true, true, {}}; }
+        int stat_place(const std::string& place, nova::hen::DiskStat& out) const override {
+            const bool stuck = place == "/mnt/usb0";
+            while (stuck && !released) std::this_thread::sleep_for(1ms);
+            out = {place, 512, 100, 50};
+            if (stuck) returned = true;
+            return 0;
+        }
+    };
+    auto disks = std::make_shared<StuckUsb>();
+    {
+        nova::hen::Config::Features f;
+        f.disk_space = true;
+        nht::Env env(nht::fixture_path(), -1, f, disks);
+        REQUIRE(env.rt != nullptr);
+        nova::hen::bridge::BridgeServer server(env.bridge(), env.rt->log(), {"127.0.0.1", 0, 8, 2000});
+        REQUIRE(server.start().is_ok());
+        nova::Client client;
+        nova::ConnectionOptions opts;
+        opts.endpoint.port = server.port();
+        opts.reconnect.enabled = false;
+        REQUIRE(client.connect(opts).ok());
+        auto ticket = client.pair_begin("disk-test", nova::ClientKind::Desktop).get();
+        REQUIRE(ticket.ok());
+        auto paired = client.pair_complete(*ticket, env.last_code).get();
+        REQUIRE(paired.ok());
+        REQUIRE(client.login(paired->credentials).get().ok());
+        const auto t0 = std::chrono::steady_clock::now();
+        auto usb = client.storage().get_space("usb0");
+        CHECK(client.storage().get_space("internal").get().ok());
+        CHECK(client.system().get_status().get().ok());
+        CHECK(std::chrono::steady_clock::now() - t0 < 1500ms);
+        CHECK(usb.get().code() == nova::ErrorCode::CapabilityUnavailable);
+        const auto took = std::chrono::steady_clock::now() - t0;
+        CHECK(took >= 1900ms && took < 4s);
+        auto unanswered = client.storage().get_space("usb0");
+        const auto t1 = std::chrono::steady_clock::now();
+        server.stop();
+        CHECK(std::chrono::steady_clock::now() - t1 < 3s);
+        CHECK(!unanswered.get().ok());
+        client.disconnect();
+    }
+    CHECK(!disks->returned);
+    disks->released = true;
+    for (int i = 0; i < 500 && !disks->returned; ++i) std::this_thread::sleep_for(10ms);
+    CHECK(disks->returned.load());
+}
+
 NHT_MAIN()
 #endif

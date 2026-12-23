@@ -301,6 +301,7 @@ void BridgeServer::serve(std::shared_ptr<Conn> c) {
     if (stopping_) c->close(ws::close_code::GoingAway, "server shutting down");
     if (consumed < buf.size()) dec.feed(buf.data() + consumed, buf.size() - consumed);
     bool done = false;
+    int tick_ms = 500;  // shorter while an answer is awaited
     while (!done && !c->closed) {
         ws::Message m;
         auto st = dec.next(m);
@@ -310,7 +311,7 @@ void BridgeServer::serve(std::shared_ptr<Conn> c) {
         }
         if (st == ws::Decoder::Status::Message) {
             switch (m.opcode) {
-                case ws::Opcode::Text: bridge_.on_text(id, m.payload); break;
+                case ws::Opcode::Text: bridge_.on_text(id, m.payload); tick_ms = 10; break;
                 case ws::Opcode::Ping: {
                     std::lock_guard<std::mutex> lk(c->send_mu);
                     if (!c->closed) (void)send_all(c->fd, ws::encode_message(ws::Role::Server, ws::Opcode::Pong, m.payload));
@@ -323,13 +324,13 @@ void BridgeServer::serve(std::shared_ptr<Conn> c) {
             continue;
         }
         pollfd p{c->fd, POLLIN, 0};
-        int pr = ::poll(&p, 1, 500);
+        int pr = ::poll(&p, 1, tick_ms);
         if (stopping_) {
             // stop() may not have reached close_all yet; the client still gets its 1001.
             c->close(ws::close_code::GoingAway, "server shutting down");
             break;
         }
-        bridge_.tick(id);  // session expiry and pre-login idle timeout
+        tick_ms = bridge_.tick(id) ? 10 : 500;  // session expiry, pre-login idle timeout, answers that were not ready
         if (pr <= 0) continue;
         ssize_t n = ::recv(c->fd, tmp, sizeof tmp, 0);
         if (n <= 0) break;

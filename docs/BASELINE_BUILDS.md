@@ -45,7 +45,7 @@ runner's default compiler.
 
 NOVA-SDK's black-box conformance tool, against the simulated host Bridge
 (NOVA-SDK v1 freeze candidate 2 plus draft 1.2, `4480563`, the commit
-`NOVA_SDK_COMMIT` in `CMakeLists.txt` pinned then; now `1ba4a00`):
+`NOVA_SDK_COMMIT` in `CMakeLists.txt` pinned then; now `bcdbf4b`):
 
 ```sh
 python3 ../nova-sdk/conformance/run_with_bridge.py --conformance /path/to/nova-conformance \
@@ -133,10 +133,10 @@ Host tests: 10/10 with GCC, Clang, ASan+UBSan and TSan. No `std::regex` left
 in the runtime. On PS4/PS5 the probe is off unless `features.discovery` is
 true. Build verified only.
 
-### Draft 1.2 free disk space (NOVA-SDK `1ba4a00`)
+### Draft 1.2 free disk space (NOVA-SDK `bcdbf4b`)
 
 Conformance (`--limits --revoke-self`, `nova-bridge-host --port 0`), NOVA-SDK
-`1ba4a00` (free disk space checks):
+`bcdbf4b` (free disk space checks):
 
 | Host Bridge options | Result |
 |---|---|
@@ -146,7 +146,7 @@ Conformance (`--limits --revoke-self`, `nova-bridge-host --port 0`), NOVA-SDK
 
 Old against new, without `--limits --revoke-self`: the conformance tool of
 NOVA-SDK `843ce4f` against this Bridge passes with the feature off and on; a
-client of `1ba4a00` against a Bridge pinned to `843ce4f` does not find
+client of `bcdbf4b` against a Bridge pinned to `843ce4f` does not find
 `storage.space` in the manifest, gets `METHOD_NOT_FOUND` when it asks anyway,
 and stays connected.
 

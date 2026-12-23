@@ -87,8 +87,9 @@ public:
     void on_text(std::uint64_t conn_id, const std::string& text);
     void on_close(std::uint64_t conn_id);
     // Called by the transport about twice a second per connection, on that connection's thread:
-    // ends an expired session (§4.3) and closes a connection idle for 30 s before login (§1).
-    void tick(std::uint64_t conn_id);
+    // ends an expired session (§4.3), closes a connection idle for 30 s before login (§1) and sends the answers that
+    // were not ready at once (RpcContext::later). True while such an answer is awaited: call again in about 10 ms.
+    bool tick(std::uint64_t conn_id);
     void close_all(std::uint16_t code, const std::string& reason);
 
     int connection_count() const;
@@ -107,6 +108,7 @@ private:
     nlohmann::json sessions_json(std::uint64_t only_conn) const;  // 0 = all
     void deliver(const BusEvent& ev);
     void close_device(const std::string& device_id);  // id-null UNAUTHENTICATED, then 1008 "revoked"
+    bool send_ready(Session& s);  // answers of RpcContext::later, without s.mu held; true while some are awaited
     void end_expired(Session& s, const std::optional<std::string>& request_id);  // §4.3, without s.mu held
     void add_notification(const std::string& level, const std::string& title, const std::string& message);
     nlohmann::json console_notify(const RpcContext& ctx, const std::string& text);  // draft 1.2 §10.3

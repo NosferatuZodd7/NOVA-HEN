@@ -238,11 +238,12 @@ void register_handlers(Bridge& b) {
     });
     rpc.add("console.notify", [&b](RpcContext& ctx, const Params& p) { return b.console_notify(ctx, p.str("text", P::kMaxNoticeLength)); });
     rpc.add("discovery.probe", [&b](RpcContext& ctx, const Params&) { return b.discovery_probe(ctx); });
-    rpc.add("storage.getSpace", [&d](RpcContext&, const Params& p) {
+    rpc.add("storage.getSpace", [&d](RpcContext& ctx, const Params& p) {
         if (!d.disks) throw RpcError(ErrorCode::CapabilityUnsupported, "disk space is not supported");
         const std::string disk = p.str("disk", 8);
         if (!P::is_valid_disk_name(disk)) Params::invalid("params.disk must be internal, external or usb0..usb7");
-        return unwrap(d.disks->space(disk));
+        ctx.later = [s = d.disks, r = d.disks->begin(disk)] { return s->poll(r); };
+        return json();
     });
     rpc.add("klog.read", [&d](RpcContext&, const Params& p) {
         if (!d.klog) throw RpcError(ErrorCode::CapabilityUnsupported, "klog is not supported");

@@ -230,8 +230,9 @@ directory a default FTP server does not serve. Guidance: do not run an open FTP
   ten named disks has. A name is matched against a closed list and NOVA maps it
   to its place, so no path crosses the protocol in either direction; the error
   for anything else does not repeat it. It is one `statfs()` call: nothing is
-  opened, listed or written. A drive that does not answer holds one thread and
-  the later reads (refused with `CAPABILITY_UNAVAILABLE`), never a connection
-  or the shutdown.
+  opened, listed or written. A drive that does not answer holds one thread,
+  whatever clients ask, and its own requests get `CAPABILITY_UNAVAILABLE`
+  after 2 s; it never holds a connection, another disk or the shutdown.
+  Requests that wait count towards the 64 in flight per connection.
 - Nothing has been tested on a console; console-specific behaviour (file
   permissions, socket limits, notification delivery) is unverified.

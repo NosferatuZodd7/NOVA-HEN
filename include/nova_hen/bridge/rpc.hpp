@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -45,6 +46,9 @@ struct RpcContext {
     std::string server_nonce;
     const nova::protocol::Request* request = nullptr;
     std::function<void()> after_send;  // runs once the response has been sent
+    // Set by a handler that has no answer yet (its return value is dropped): Bridge::tick asks again until this gives
+    // one, on the connection's thread. Must not block.
+    std::function<std::optional<Outcome<nlohmann::json>>()> later;
 };
 
 // Typed accessors over request params; throw INVALID_REQUEST on violations.

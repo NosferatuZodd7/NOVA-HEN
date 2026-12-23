@@ -3,7 +3,7 @@
 
 #include <cerrno>
 #include <limits>
-#include <optional>
+#include <mutex>
 #include <thread>
 #include <utility>
 
@@ -15,6 +15,12 @@ namespace {
 constexpr std::uint64_t kMaxBytes = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
 }  // namespace
 
+std::optional<DiskBytes> disk_bytes(const DiskStat& s) {
+    const std::uint64_t free = s.available_blocks > 0 ? static_cast<std::uint64_t>(s.available_blocks) : 0;
+    if (s.block_size == 0 || s.blocks == 0 || free > s.blocks || s.blocks > kMaxBytes / s.block_size) return std::nullopt;
+    return DiskBytes{free * s.block_size, s.blocks * s.block_size};
+}
+
 std::string disk_place(const std::string& disk) {
     if (!nova::protocol::is_valid_disk_name(disk)) return {};
     if (disk == "internal") return "/user";
@@ -24,18 +30,35 @@ std::string disk_place(const std::string& disk) {
 
 Outcome<Json> disk_space_result(const std::string& disk, const std::string& place, int err, const DiskStat& s) {
     using R = Outcome<Json>;
-    // ENOENT: the place itself does not exist, so nothing is mounted there.
-    if (err == ENOENT || (err == 0 && s.mounted_on != place)) return R::ok({{"disk", disk}, {"available", false}});
+    // ENOENT: the place itself does not exist, so nothing is mounted there. Every console has its internal disk.
+    if (disk != "internal" && (err == ENOENT || (err == 0 && s.mounted_on != place))) return R::ok({{"disk", disk}, {"available", false}});
     if (err != 0) return R::unavailable("the disk could not be read (errno " + std::to_string(err) + ")");
-    const std::uint64_t free = s.available_blocks > 0 ? static_cast<std::uint64_t>(s.available_blocks) : 0;
-    if (s.block_size == 0 || s.blocks == 0 || free > s.blocks || s.blocks > kMaxBytes / s.block_size)
-        return R::unavailable("the system gave impossible numbers for the disk");
-    return R::ok({{"disk", disk}, {"available", true}, {"free_bytes", free * s.block_size}, {"total_bytes", s.blocks * s.block_size}});
+    if (s.mounted_on != place) return R::unavailable("the disk is not where it is expected");
+    const auto b = disk_bytes(s);
+    if (!b) return R::unavailable("the system gave impossible numbers for the disk");
+    return R::ok({{"disk", disk}, {"available", true}, {"free_bytes", b->free}, {"total_bytes", b->total}});
 }
+
+struct DiskSpaceService::Slot {
+    std::mutex mu;  // guards everything below
+    bool reading = false;
+    std::uint64_t finished = 0;  // reads; the last one gave `err` and `stat`
+    int err = 0;
+    DiskStat stat;
+
+    void finish(int e, DiskStat s) {
+        reading = false;
+        ++finished;
+        err = e;
+        stat = std::move(s);
+    }
+};
 
 DiskSpaceService::DiskSpaceService(std::shared_ptr<IDisksProvider> provider, bool enabled, Logger& log,
                                    std::chrono::milliseconds max_wait)
-    : provider_(std::move(provider)), enabled_(enabled), log_(log), max_wait_(max_wait) {}
+    : provider_(std::move(provider)), enabled_(enabled), log_(log), max_wait_(max_wait) {
+    for (auto name : nova::protocol::kDiskNames) slots_.emplace(name, std::make_shared<Slot>());
+}
 
 ProviderSupport DiskSpaceService::support() const {
     if (!provider_) return {false, false, {"no disks provider on this platform"}};
@@ -43,47 +66,49 @@ ProviderSupport DiskSpaceService::support() const {
     return provider_->support();
 }
 
-Outcome<Json> DiskSpaceService::space(const std::string& disk) {
-    using R = Outcome<Json>;
-    using Answer = std::pair<int, DiskStat>;
-    if (!support().supported) return R::unsupported();
-    const std::string place = disk_place(disk);
-    if (place.empty()) return R::not_found("unknown disk");
-    const auto no_answer = [] { return R::unavailable("a disk does not answer"); };
-    const auto until = std::chrono::steady_clock::now() + max_wait_;
-    auto answer = std::make_shared<std::optional<Answer>>();  // guarded by slot_->mu
-    std::unique_lock<std::mutex> lk(slot_->mu);
-    if (slot_->busy && std::chrono::steady_clock::now() >= slot_->until) return no_answer();
-    if (!slot_->cv.wait_until(lk, until, [this] { return !slot_->busy; })) return no_answer();
-    slot_->busy = true;
-    slot_->until = until;
+DiskSpaceService::Request DiskSpaceService::begin(const std::string& disk) {
+    const auto slot = slots_.at(disk);
+    std::lock_guard<std::mutex> lk(slot->mu);
+    const Request r{disk, slot->finished, std::chrono::steady_clock::now() + max_wait_};
+    if (slot->reading) return r;
+    slot->reading = true;
     try {
-        // Detached and holding only shared state: a call that never returns blocks no connection and no shutdown.
-        std::thread([provider = provider_, slot = slot_, answer, place] {
-            Answer a{EIO, {}};
+        // Detached and holding only shared state: a call that never returns blocks no shutdown and touches nothing freed.
+        std::thread([provider = provider_, slot, place = disk_place(disk)] {
+            int err = EIO;
+            DiskStat stat;
             try {
-                a.first = provider->stat_place(place, a.second);
+                err = provider->stat_place(place, stat);
             } catch (...) {  // nothing may leave a thread: it would end NOVA
-                a.first = EIO;
             }
             std::lock_guard<std::mutex> l(slot->mu);
-            *answer = std::move(a);
-            slot->busy = false;
-            slot->cv.notify_all();
+            slot->finish(err, std::move(stat));
         }).detach();
     } catch (const std::exception&) {
-        slot_->busy = false;
-        slot_->cv.notify_all();
-        return R::unavailable("no thread could start");
+        slot->finish(EAGAIN, {});  // no thread could start
     }
-    if (!slot_->cv.wait_until(lk, until, [&] { return answer->has_value(); })) return no_answer();
-    const auto& [err, stat] = **answer;
-    lk.unlock();
+    return r;
+}
+
+std::optional<Outcome<Json>> DiskSpaceService::poll(const Request& r) const {
+    Slot& slot = *slots_.at(r.disk);
+    int err;
+    DiskStat stat;
+    {
+        std::lock_guard<std::mutex> lk(slot.mu);
+        if (slot.finished == r.seen) {
+            if (std::chrono::steady_clock::now() < r.until) return std::nullopt;
+            return Outcome<Json>::unavailable("the disk does not answer");
+        }
+        err = slot.err;
+        stat = slot.stat;
+    }
+    const std::string place = disk_place(r.disk);
     // Every console has this one: missing, its place is wrong here, and the log says what to look at.
-    if (disk == "internal" && (err != 0 || stat.mounted_on != place))
+    if (r.disk == "internal" && (err != 0 || stat.mounted_on != place))
         log_.log(LogLevel::Warn, "disk_space", "internal disk: " + (err ? "errno " + std::to_string(err)
                                                                         : "the file system there is mounted at " + nova::protocol::display_safe(stat.mounted_on)));
-    return disk_space_result(disk, place, err, stat);
+    return disk_space_result(r.disk, place, err, stat);
 }
 
 }  // namespace nova::hen

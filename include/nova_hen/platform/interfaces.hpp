@@ -219,7 +219,8 @@ class IDisksProvider {
 public:
     virtual ~IDisksProvider() = default;
     virtual ProviderSupport support() const = 0;
-    // 0, or the errno of the failed call. May block for as long as a drive does not answer: runs off the Bridge's threads.
+    // 0, or the errno of the failed call. May never return, when a drive does not answer: runs off the Bridge's
+    // threads, at most once at a time per place, and may outlive the Bridge.
     virtual int stat_place(const std::string& place, DiskStat& out) const = 0;
 };
 

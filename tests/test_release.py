@@ -91,6 +91,7 @@ class MakeRelease(unittest.TestCase):
 
     def test_tags(self):
         for tag in (f"v{VERSION}", f"v{VERSION}-test.1", f"v{VERSION}-dev.0", f"v{VERSION}-dev.1x", f"{VERSION}-dev.1",
+                    f"v{VERSION}-dev.1234567890",
                     "v99.0.0-dev.1"):
             with self.subTest(tag):
                 self.refused("is not v", tag=tag)
@@ -187,7 +188,7 @@ json.dump(state, open(os.environ["STATE"], "w"))
     # What stops a request, before the build and after the approval alike.
     REFUSALS = [
         ("is not v", {"REQUESTED": f"v{VERSION}"}), ("is not v", {"REQUESTED": f"v{VERSION}-dev.0"}),
-        ("is not v", {"REQUESTED": f"v{VERSION}-dry-run"}), ("is not v", {"REQUESTED": "v99.0.0-dev.1"}),
+        ("is not v", {"REQUESTED": f"v{VERSION}-dry-run"}), ("is not v", {"REQUESTED": "v99.0.0-dev.1"}), ("is not v", {"REQUESTED": f"v{VERSION}-dev.1234567890"}),
         ("is not v", {"REQUESTED": f"{TAG}\npublish=true"}), ("is not v", {"REQUESTED": " "}),
         ("Only the default branch", {"GITHUB_REF": "refs/heads/other"}),
         ("Only the default branch", {"GITHUB_REF": "refs/tags/main"}),
@@ -299,7 +300,7 @@ class Announced(unittest.TestCase):
     def test_wrong_numbers(self):
         for release in (f"v{VERSION}-dev.3", f"{VERSION}-dev.0", f"{VERSION}-dev.03", f"{VERSION}-dev.", f"{VERSION}-dev.3x",
                         f"{VERSION}-dev.3\n", f"{VERSION}-local", f"{VERSION}-dry-run", "99.0.0-dev.1", f"1{VERSION}",
-                        VERSION.replace(".", "x"), "0", "OFF", " "):
+                        VERSION.replace(".", "x"), "0", "OFF", " ", f"{VERSION}-dev.1234567890"):
             with self.subTest(release):
                 code, announced, why = self.configure(release, self.RELEASE_YML)
                 self.assertNotEqual(code, 0)

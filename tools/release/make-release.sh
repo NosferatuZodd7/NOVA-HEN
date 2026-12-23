@@ -21,7 +21,7 @@ fail() { echo "make-release: $*" >&2; exit 1; }
 
 version=$(sed -nE 's/^project\(nova-hen VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' "$root/CMakeLists.txt")
 [ -n "$version" ] || fail "no project version in CMakeLists.txt"
-[[ $tag =~ ^v${version//./\\.}-dev\.[1-9][0-9]*$ ]] || [ "$tag" = "v$version-dry-run" ] ||
+[[ $tag =~ ^v${version//./\\.}-dev\.[1-9][0-9]{0,8}$ ]] || [ "$tag" = "v$version-dry-run" ] ||
     fail "tag $tag is not v$version-dev.<N>"
 release=${tag#v}
 [ "$tag" != "v$version-dry-run" ] || release=$version-local

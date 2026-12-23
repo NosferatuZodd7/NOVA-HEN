@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: ["**"] # a tag push runs this through release.yml instead
+    branches: ["**"] # not tags: release.yml makes them, after calling this
   pull_request:
   workflow_call:
 

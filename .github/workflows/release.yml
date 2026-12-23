@@ -1,15 +1,19 @@
 name: release
 
-# A pre-release ("versão de teste") of nova-hen-ps4.elf and nova-hen-ps5.elf from a tag v<project version>-dev.<N>
-# (docs/releases/README.md), with nova-hen-manifest.json for the apps that download it.
-# Dry run by default: the full CI runs, the files and notes are assembled and shown in the run summary, and nothing is
-# published. A release is published only when the tag run finds the repository variable NOVA_PUBLISH_RELEASES set to
-# `true` and the maintainer approves the `release` Environment, which must exist with a required reviewer.
-# Run by hand (Actions -> release -> Run workflow) for a dry run on a branch; that never publishes.
+# A pre-release ("versão de teste") of nova-hen-ps4.elf and nova-hen-ps5.elf, with nova-hen-manifest.json for the apps
+# that download it (docs/releases/README.md). Only by hand: Actions -> release -> Run workflow.
+# * Version empty: a dry run, on any branch. The full CI runs, the files and notes are assembled and shown in the run
+#   summary, and nothing is published.
+# * Version v<project version>-dev.<N>: published, only from the default branch, only with the repository variable
+#   NOVA_PUBLISH_RELEASES set to `true`, and only after the maintainer approves the `release` Environment, which must
+#   exist with a required reviewer. The tag is made then, on the commit that was built; one that exists is refused.
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Test version to publish (e.g. v0.1.0-dev.1). Empty: dry run, nothing is published."
+        required: false
+        default: ""
 
 concurrency:
   group: release-${{ github.ref }}
@@ -22,25 +26,39 @@ env:
   NOVA_SDK_REF: 843ce4fa2d45a0d4639321cefa14d184efc766b0 # NOVA_SDK_COMMIT in CMakeLists.txt; the release_files test compares them
 
 jobs:
+  request:
+    name: What was asked for
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      publish: ${{ steps.check.outputs.publish }}
+      tag: ${{ steps.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED: ${{ inputs.version }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          NOVA_PUBLISH_RELEASES: ${{ vars.NOVA_PUBLISH_RELEASES }}
+        run: bash tools/release/check-request.sh
+
   # Host tests, sanitizers, conformance and the console builds, with their artifacts (nova-hen-ps4-elf, nova-hen-ps5-elf).
   ci:
+    needs: request
     uses: ./.github/workflows/ci.yml
 
   assemble:
     name: Assemble
-    needs: ci
+    needs: [request, ci]
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    outputs:
-      publish: ${{ steps.mode.outputs.publish }}
+    env:
+      PUBLISH: ${{ needs.request.outputs.publish }}
+      TAG: ${{ needs.request.outputs.tag }}
     steps:
-      - name: Mode
-        id: mode
-        env:
-          PUBLISH: ${{ github.ref_type == 'tag' && vars.NOVA_PUBLISH_RELEASES == 'true' }}
-        run: |
-          [ "$PUBLISH" = true ] || echo "::notice::Dry run: publishing needs a tag and NOVA_PUBLISH_RELEASES=true."
-          echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           path: NOVA-HEN
@@ -57,23 +75,18 @@ jobs:
           merge-multiple: true
           path: elfs
       - name: Assemble the files and notes
-        run: |
-          tag=$GITHUB_REF_NAME
-          # A dry run on a branch is named after the project version.
-          [ "$GITHUB_REF_TYPE" = tag ] || tag="v$(sed -nE 's/^project\(nova-hen VERSION ([0-9.]+).*/\1/p' NOVA-HEN/CMakeLists.txt)-dry-run"
-          bash NOVA-HEN/tools/release/make-release.sh "$tag" elfs nova-sdk dist
-          echo "$tag" > dist/tag
+        run: bash NOVA-HEN/tools/release/make-release.sh "$TAG" elfs nova-sdk dist
       - name: Summary
         run: |
           {
-            if [ "${{ steps.mode.outputs.publish }}" = true ]; then echo "### To publish after approval: $(cat dist/tag)"; else echo "### Dry run: nothing published"; fi
+            if [ "$PUBLISH" = true ]; then echo "### To publish after approval: $TAG"; else echo "### Dry run: nothing published"; fi
             echo
             echo "Files: $(cd dist && echo nova-hen-* LICENSE* THIRD_PARTY_NOTICES.md)"
             echo
             cat dist/notes.md
           } >> "$GITHUB_STEP_SUMMARY"
       # A dry run keeps no copy beyond the CI artifacts above.
-      - if: steps.mode.outputs.publish == 'true'
+      - if: needs.request.outputs.publish == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: release
@@ -84,8 +97,8 @@ jobs:
   # Naming a missing Environment makes GitHub create it unprotected: publish only if the maintainer created it with a reviewer.
   preflight:
     name: Release settings
-    needs: assemble
-    if: needs.assemble.outputs.publish == 'true'
+    needs: [request, assemble]
+    if: needs.request.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -101,27 +114,26 @@ jobs:
 
   publish:
     name: Publish
-    needs: [assemble, preflight]
+    needs: [request, assemble, preflight]
+    if: needs.request.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: release
     permissions:
       contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          path: NOVA-HEN
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: release
           path: dist
-      # A draft until every file is up; an existing release is never replaced (create fails).
       - name: Publish the pre-release
-        run: |
-          tag=$(cat dist/tag)
-          [ "$tag" = "$GITHUB_REF_NAME" ] || { echo "::error::assembled $tag, ref is $GITHUB_REF_NAME"; exit 1; }
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease \
-            --title "NOVA Runtime ${tag#v} (versão de teste)" --notes-file dist/notes.md \
-            dist/nova-hen-ps4.elf dist/nova-hen-ps4.elf.sha256 dist/nova-hen-ps5.elf dist/nova-hen-ps5.elf.sha256 \
-            dist/nova-hen-manifest.json \
-            dist/LICENSE dist/THIRD_PARTY_NOTICES.md dist/LICENSE.NOVA-SDK dist/LICENSE.nlohmann-json
-          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED: ${{ inputs.version }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          NOVA_PUBLISH_RELEASES: ${{ vars.NOVA_PUBLISH_RELEASES }}
+        run: bash NOVA-HEN/tools/release/publish.sh dist

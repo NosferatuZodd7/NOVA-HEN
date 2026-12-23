@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""tools/release/make-release.sh with made-up ELF files, in a temporary copy of the repository's release inputs and a
-made-up NOVA-SDK checkout: the manifest of a good run matches the files, and bad inputs are refused. Also: the
-workflows name the NOVA-SDK commit CMakeLists.txt pins, and release.yml publishes every assembled file.
+"""tools/release/ with made-up ELF files, in a temporary copy of the repository's release inputs and a made-up NOVA-SDK
+checkout: the manifest of a good run matches the files, and bad inputs are refused; with a made-up `gh`, only what the
+owner allows is published, whole, and tagged at the commit that was built. Also: the workflows name the NOVA-SDK commit
+CMakeLists.txt pins, and release.yml is only started by hand.
 """
 import hashlib
 import json
@@ -60,7 +61,7 @@ class MakeRelease(unittest.TestCase):
         (self.elfs / f"{name}.sha256").write_text(f"{hashlib.sha256(data).hexdigest()}  {name}\n")
 
     def run_script(self, tag=TAG, **env):
-        env = {"PATH": os.environ["PATH"], "GITHUB_SHA": self.commit, "GITHUB_REF_TYPE": "tag", **env}
+        env = {"PATH": os.environ["PATH"], "GITHUB_SHA": self.commit, **env}
         return subprocess.run(["bash", str(self.root / "tools/release/make-release.sh"), tag, str(self.elfs),
                                str(self.sdk), str(self.out)], env=env, capture_output=True, text=True)
 
@@ -82,17 +83,13 @@ class MakeRelease(unittest.TestCase):
             "schema": 1, "name": "nova-hen", "tag": TAG, "version": VERSION, "commit": self.commit,
             "nova_sdk": {"commit": self.sdk_commit, "protocol": "1.7"}, "files": files})
         self.assertIn("nova-hen-manifest.json", (self.out / "notes.md").read_text())
-        workflow = (REPO / ".github/workflows/release.yml").read_text()
-        for f in self.out.iterdir():
-            if f.name != "notes.md":
-                self.assertRegex(workflow, rf"\bdist/{re.escape(f.name)}[\s]")
 
     def test_tags(self):
         for tag in (f"v{VERSION}", f"v{VERSION}-test.1", f"v{VERSION}-dev.0", f"v{VERSION}-dev.1x", f"{VERSION}-dev.1",
-                    "v99.0.0-dev.1", f"v{VERSION}-dry-run"):
+                    "v99.0.0-dev.1"):
             with self.subTest(tag):
                 self.refused("is not v", tag=tag)
-        self.assertEqual(self.run_script(f"v{VERSION}-dry-run", GITHUB_REF_TYPE="branch").returncode, 0)
+        self.assertEqual(self.run_script(f"v{VERSION}-dry-run").returncode, 0)
 
     def test_wrong_commits(self):
         self.refused("is not at GITHUB_SHA", GITHUB_SHA="0" * 40)
@@ -120,6 +117,122 @@ class MakeRelease(unittest.TestCase):
         for name in ("nova-hen-ps5.elf.sha256", "nova-hen-ps5.elf"):
             (self.elfs / name).unlink()
             self.refused("lacks nova-hen-ps5.elf")
+
+
+    # check-request.sh and publish.sh, with a `gh` that answers from `tags` ({name: commit}) and writes down what it is
+    # asked to create: the tag comes with the release, on the target.
+    GH = """#!/usr/bin/env python3
+import json, os, sys
+state = json.load(open(os.environ["STATE"]))
+a = sys.argv[1:]
+if a[0] == "api" and "/git/matching-refs/tags/" in a[1]:
+    if state["down"]:
+        sys.exit(1)
+    asked = "refs/tags/" + a[1].split("/tags/", 1)[1]
+    refs = ["refs/tags/" + t for t in state["tags"]]
+    assert a[2] == "--jq" and '.ref == "%s"' % asked in a[3], a
+    print("true" if asked in [r for r in refs if r.startswith(asked)] else "false")
+elif a[0] == "api" and "/git/ref/tags/" in a[1]:
+    print(state["tags"][a[1].rsplit("/", 1)[1]])
+elif a[:2] == ["release", "create"]:
+    state["created"].append(a[2:])
+    state["tags"][a[2]] = state["lands"] or a[a.index("--target") + 1]
+else:
+    sys.exit("not expected: %s" % a)
+json.dump(state, open(os.environ["STATE"], "w"))
+"""
+
+    def workflow_step(self, script, *args, tags=None, down=False, lands="", **env):
+        bin_dir, state = self.tmp / "bin", self.tmp / "state.json"
+        bin_dir.mkdir(exist_ok=True)
+        (bin_dir / "gh").write_text(self.GH)
+        (bin_dir / "gh").chmod(0o755)
+        state.write_text(json.dumps({"tags": tags or {}, "down": down, "lands": lands, "created": []}))
+        output = self.tmp / "output"
+        output.write_text("")
+        env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "STATE": str(state), "GITHUB_OUTPUT": str(output),
+               "GITHUB_REPOSITORY": "o/r", "GITHUB_REF": "refs/heads/main", "GITHUB_SHA": self.commit,
+               "DEFAULT_BRANCH": "main", "NOVA_PUBLISH_RELEASES": "true", "REQUESTED": TAG, **env}
+        r = subprocess.run(["bash", str(self.root / "tools/release" / script), *map(str, args)], env=env,
+                           capture_output=True, text=True)
+        return r, output.read_text(), json.loads(state.read_text())["created"]
+
+    # What stops a request, before the build and after the approval alike.
+    REFUSALS = [
+        ("is not v", {"REQUESTED": f"v{VERSION}"}), ("is not v", {"REQUESTED": f"v{VERSION}-dev.0"}),
+        ("is not v", {"REQUESTED": f"v{VERSION}-dry-run"}), ("is not v", {"REQUESTED": "v99.0.0-dev.1"}),
+        ("is not v", {"REQUESTED": f"{TAG}\npublish=true"}), ("is not v", {"REQUESTED": " "}),
+        ("Only the default branch", {"GITHUB_REF": "refs/heads/other"}),
+        ("Only the default branch", {"GITHUB_REF": "refs/tags/main"}),
+        ("NOVA_PUBLISH_RELEASES is not true", {"NOVA_PUBLISH_RELEASES": ""}),
+        ("NOVA_PUBLISH_RELEASES is not true", {"NOVA_PUBLISH_RELEASES": "false"}),
+        ("already exists", {"tags": {TAG: "0" * 40, f"{TAG}0": "0" * 40}}),
+        ("could not be read", {"down": True}),
+    ]
+
+    def test_request(self):
+        r, output, _ = self.workflow_step("check-request.sh", tags={f"{TAG}0": "0" * 40})  # dev.10 is not dev.1
+        self.assertEqual((r.returncode, output), (0, f"publish=true\ntag={TAG}\n"), r.stdout)
+        # No version: a dry run, wherever it runs and whatever the variable says.
+        for env in ({}, {"GITHUB_REF": "refs/heads/other"}, {"NOVA_PUBLISH_RELEASES": ""}):
+            r, output, _ = self.workflow_step("check-request.sh", REQUESTED="", **env)
+            self.assertEqual((r.returncode, output), (0, f"publish=false\ntag=v{VERSION}-dry-run\n"), r.stdout)
+        for message, env in self.REFUSALS:
+            with self.subTest(message, **env):
+                r, output, _ = self.workflow_step("check-request.sh", **env)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn(message, r.stdout)
+                self.assertEqual(output, "")
+
+    def test_publish(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        r, _, created = self.workflow_step("publish.sh", self.out)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(created), 1)
+        args = created[0]
+        self.assertEqual((args[0], args[args.index("--target") + 1]), (TAG, self.commit))
+        self.assertIn("--prerelease", args)
+        # Every assembled file but the notes, which are its text.
+        self.assertEqual(args[args.index("--notes-file") + 1], str(self.out / "notes.md"))
+        self.assertEqual({a for a in args if a.startswith(str(self.out)) and not a.endswith("notes.md")},
+                         {str(f) for f in self.out.iterdir() if f.name != "notes.md"})
+
+        # A tag that did not land on the commit that was built is said.
+        r, _, _ = self.workflow_step("publish.sh", self.out, lands="1" * 40)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("its tag is at 1111", r.stdout)
+
+    def test_publish_refusals(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        for message, env in [*self.REFUSALS, ("No version was asked for", {"REQUESTED": ""}),
+                             ("are not those of", {"REQUESTED": f"v{VERSION}-dev.2"}),
+                             ("are not those of", {"GITHUB_SHA": "0" * 40})]:
+            with self.subTest(message, **env):
+                r, _, created = self.workflow_step("publish.sh", self.out, **env)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn(message, r.stdout)
+                self.assertEqual(created, [])
+        with open(self.out / "nova-hen-ps4.elf", "ab") as f:
+            f.write(b"x")
+        r, _, created = self.workflow_step("publish.sh", self.out)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(created, [])
+
+
+class Workflow(unittest.TestCase):
+    def test_only_by_hand_and_only_after_the_approval(self):
+        text = (REPO / ".github/workflows/release.yml").read_text()
+        self.assertRegex(text, r"(?m)^on:\n  workflow_dispatch:\n(    .*\n)+\nconcurrency:")
+        jobs = dict(re.findall(r"(?m)^  (\w+):\n((?:(?:    .*)?\n)+)", text[text.index("\njobs:"):]))
+        # Only the job that waits for the owner may write, and only it runs publish.sh.
+        for name, job in jobs.items():
+            waits = "\n    environment: release\n" in job
+            self.assertEqual(waits, name == "publish", name)
+            self.assertEqual("contents: write" in job, waits, name)
+            self.assertEqual("publish.sh" in job, waits, name)
+        self.assertRegex(jobs["publish"], r"needs: \[.*\bpreflight\b.*\]")
+        self.assertIn('"required_reviewers"', jobs["preflight"])
+        self.assertRegex(text, r"(?m)^permissions:\n  contents: read\n")
 
 
 class SdkPin(unittest.TestCase):

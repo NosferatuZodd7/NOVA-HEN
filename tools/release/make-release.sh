@@ -3,7 +3,7 @@
 # licences, the third-party notices and notes.md. Used by .github/workflows/release.yml; runs the same way locally.
 #
 # usage: make-release.sh TAG ELF_DIR NOVA_SDK_DIR OUT
-#   TAG           v<project version>-dev.<N>, e.g. v0.1.0-dev.1 (or -dry-run, which never names a pushed tag)
+#   TAG           v<project version>-dev.<N>, e.g. v0.1.0-dev.1 (or -dry-run, which publish.sh never takes)
 #   ELF_DIR       holds nova-hen-ps4.elf, nova-hen-ps5.elf and their .sha256 (the CI artifacts)
 #   NOVA_SDK_DIR  NOVA-SDK checkout at the pinned commit (its LICENSE and nlohmann's licence ship with the ELFs; its
 #                 protocol version goes in the manifest)
@@ -20,7 +20,7 @@ fail() { echo "make-release: $*" >&2; exit 1; }
 
 version=$(sed -nE 's/^project\(nova-hen VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' "$root/CMakeLists.txt")
 [ -n "$version" ] || fail "no project version in CMakeLists.txt"
-[[ $tag =~ ^v${version//./\\.}-dev\.[1-9][0-9]*$ ]] || [[ $tag = "v$version-dry-run" && ${GITHUB_REF_TYPE:-} != tag ]] ||
+[[ $tag =~ ^v${version//./\\.}-dev\.[1-9][0-9]*$ ]] || [ "$tag" = "v$version-dry-run" ] ||
     fail "tag $tag is not v$version-dev.<N>"
 # The checkout's HEAD: the manifest and the source link must name what was built.
 [ "$(git -C "$root" rev-parse HEAD)" = "$sha" ] || fail "$root is not at GITHUB_SHA $sha"

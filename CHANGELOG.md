@@ -5,6 +5,11 @@ protocol version.
 
 ## Unreleased
 
+- The full version is announced: `bridge_release`, new and optional, in the hello and in `system.getInfo` (NOVA-SDK
+  PROTOCOL.md §4.3), such as `0.1.0-dev.3`; `<version>-local` for any build that is not made by `release.yml`. It only
+  informs. `bridge_version` keeps its value, now taken from the project's version. New CMake variable
+  `NOVA_HEN_RELEASE` (`cmake/release.cmake`), refused outside `release.yml`; `make-release.sh` refuses an ELF that does
+  not announce exactly its tag's version. `v0.1.0-dev.1` and `v0.1.0-dev.2` do not send the field.
 - NOVA-SDK pin moved from `843ce4f` to `574ff14`: draft 1.2 `storage.getSpace` and the stricter `console.notify`, both
   below.
 - Draft 1.2 `storage.getSpace` (NOVA-SDK PROTOCOL.md §10.6): free and total bytes of one disk, asked for by a name from

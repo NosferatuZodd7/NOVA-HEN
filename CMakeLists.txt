@@ -14,6 +14,8 @@ set(NOVA_SDK_COMMIT "574ff14d49254c67fde6054442564c562475a676")  # fetched when 
 option(NOVA_HEN_BUILD_TESTS "Build NOVA-HEN tests (host only)" ON)
 option(NOVA_HEN_SDK_CLIENT "Also build nova::client from nova-sdk for the integration test" ON)
 option(NOVA_HEN_WERROR "Treat warnings as errors" OFF)
+set(NOVA_HEN_RELEASE "" CACHE STRING "Release this build is, e.g. 0.1.0-dev.3; set by release.yml only")
+include(cmake/release.cmake)
 
 find_package(Threads REQUIRED)
 
@@ -108,6 +110,9 @@ add_library(nova_hen_core STATIC
   source/main/runtime.cpp)
 target_include_directories(nova_hen_core PUBLIC include)
 target_link_libraries(nova_hen_core PUBLIC nova::protocol Threads::Threads)
+target_compile_definitions(nova_hen_core PUBLIC NOVA_HEN_VERSION="${PROJECT_VERSION}")
+set_property(SOURCE source/bridge/server/bridge.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+             NOVA_HEN_ANNOUNCED="${NOVA_HEN_ANNOUNCED}")
 nova_hen_warnings(nova_hen_core)
 
 if(NOVA_HEN_PLATFORM STREQUAL "host")

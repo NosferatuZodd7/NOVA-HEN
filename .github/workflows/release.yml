@@ -52,6 +52,8 @@ jobs:
   ci:
     needs: request
     uses: ./.github/workflows/ci.yml
+    with: # what the ELFs announce; none in a dry run
+      release: ${{ needs.request.outputs.publish == 'true' && needs.request.outputs.tag || '' }}
 
   assemble:
     name: Assemble

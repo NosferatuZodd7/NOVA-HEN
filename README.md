@@ -103,7 +103,8 @@ ctest --test-dir build
 ```
 
 NOVA-SDK is taken from `../nova-sdk` when it is there (`-DNOVA_SDK_DIR=...` to point elsewhere), otherwise fetched
-from GitHub. Options: `NOVA_HEN_WERROR`, `NOVA_HEN_BUILD_TESTS`, `NOVA_HEN_SDK_CLIENT`.
+from GitHub. Options: `NOVA_HEN_WERROR`, `NOVA_HEN_BUILD_TESTS`, `NOVA_HEN_SDK_CLIENT`. Your build announces itself as
+`<version>-local`; `NOVA_HEN_RELEASE` is for `release.yml` only.
 
 Console payloads (build only):
 

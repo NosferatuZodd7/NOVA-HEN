@@ -65,9 +65,14 @@ TEST(hello_and_reduced_prelogin_info) {
     CHECK_EQ(hello["event"], "hello");
     CHECK(P::is_lower_hex(hello["payload"]["server_nonce"].get<std::string>(), 32));
     CHECK_EQ(hello["payload"]["provider"], "host-sim");
+    // The published apps compare bridge_version with a manifest's "version"; the full version has its own key.
+    CHECK_EQ(hello["payload"]["bridge_version"], NOVA_HEN_VERSION);
+    CHECK_EQ(hello["payload"]["bridge_release"], NOVA_HEN_ANNOUNCED);
     auto info = c.call("system.getInfo");
     CHECK_EQ(TestClient::code_of(info), "OK");
     CHECK_EQ(info["result"]["platform"], "host");
+    CHECK_EQ(info["result"]["bridge_version"], NOVA_HEN_VERSION);
+    CHECK_EQ(info["result"]["bridge_release"], NOVA_HEN_ANNOUNCED);
     CHECK(!info["result"].contains("firmware"));
     CHECK(!info["result"].contains("provider"));
 }
@@ -87,6 +92,7 @@ TEST(pair_login_and_core_methods) {
     CHECK(login["result"]["capabilities"].is_array());
 
     auto info = c.call("system.getInfo");
+    CHECK_EQ(info["result"]["bridge_release"], NOVA_HEN_ANNOUNCED);
     CHECK_EQ(info["result"]["firmware"], "simulated-11.00");
     CHECK_EQ(info["result"]["provider"]["id"], "host-sim");
     CHECK_EQ(c.call("system.getStatus")["result"]["lan_enabled"], false);

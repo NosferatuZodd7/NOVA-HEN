@@ -5,6 +5,14 @@ protocol version.
 
 ## Unreleased
 
+- Test builds for the apps to download: `tools/release/make-release.sh` also writes `nova-hen-manifest.json` (tag,
+  version, this repository's commit, the NOVA-SDK commit and its protocol version, and each ELF's name, size and
+  SHA-256), and `release.yml` publishes it with the other files. Release tags are now only `v<version>-dev.<N>`,
+  always pre-releases; any other tag is refused, and so are a `GITHUB_SHA` that is not the checkout's commit and a
+  `.sha256` that names another file. `release.yml` uses the pinned NOVA-SDK commit again (it still named `4480563`).
+  New test `release_files` (`tests/test_release.py`): the script with made-up ELF files, and `NOVA_SDK_REF` in both
+  workflows equal to `NOVA_SDK_COMMIT`. How a release is made and stopped: docs/releases/README.md. Nothing
+  published yet. **Built and tested on the host only.**
 - NOVA Bridge self-heal: a listening socket that fails is opened again on the same address and port with
   backoff (250 ms, doubling up to 8 s) instead of the accept loop spinning on it for ever; `system.getHealth` has
   a `listener` check, `degraded` with the reason meanwhile. Transient `accept()` errors (one aborted

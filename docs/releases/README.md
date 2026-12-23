@@ -1,0 +1,59 @@
+# Test builds
+
+Every release of the NOVA Runtime is a test build: a tag `v<version>-dev.<N>` (for example `v0.1.0-dev.1`), always
+published as a **pre-release**. `<version>` is the version in `CMakeLists.txt`; `<N>` starts at 1 and is never used
+twice, because an app remembers the files of a tag it has downloaded. Any other tag is refused.
+
+`.github/workflows/release.yml` makes them. It publishes only when all of this is true; otherwise it is a dry run that
+shows the files' notes in the run's summary and publishes nothing:
+
+1. it runs on such a tag, and the full CI passes on it;
+2. the repository variable `NOVA_PUBLISH_RELEASES` is `true`;
+3. the Environment `release` exists with a required reviewer, and the reviewer approves the run.
+
+Files: `nova-hen-ps4.elf`, `nova-hen-ps5.elf`, their `.sha256`, `nova-hen-manifest.json` (tag, version, commits,
+NOVA-SDK protocol version, and each ELF's size and SHA-256, for apps to read) and the licences.
+
+The names of the buttons below are the ones in GitHub's documentation, read on 2026-12-23.
+
+## Once: settings (owner only)
+
+The Environment:
+
+1. On the repository's page: **Settings**, then **Environments** in the left sidebar, then **New environment**.
+2. Name it `release` and click **Configure environment**.
+3. Select **Required reviewers**, enter your own account, and click **Save protection rules**. Leave **Prevent
+   self-review** off if you push the tags yourself: with it on, you could not approve your own run.
+
+The variable, only after the Environment exists:
+
+1. **Settings**, then **Secrets and variables** in the sidebar, then **Actions**, then the **Variables** tab.
+2. **New repository variable**; **Name** `NOVA_PUBLISH_RELEASES`, **Value** `true`; **Add variable**.
+
+## Each test build
+
+1. The commit is on GitHub and its CI is green. If it was tested on a console, its results are committed as
+   `docs/releases/<tag>.md` (from [TEMPLATE.md](TEMPLATE.md)); without that file the notes say "Not tested on hardware".
+2. Optional rehearsal: **Actions**, then **release** in the left sidebar, then **Run workflow** on the branch. On a
+   branch it never publishes.
+3. Make the tag on that commit and push it:
+
+   ```sh
+   git tag v0.1.0-dev.1 <commit>
+   git push origin v0.1.0-dev.1
+   ```
+
+   In GitHub Desktop: **History**, right-click the commit, **Create Tag...**, type the name, **Create Tag**, then push.
+   Do not use **Draft a new release** on GitHub: the workflow never replaces a release that already exists.
+4. **Actions**, then **release** in the left sidebar, then the newest run (it shows the tag). When it asks for a review,
+   read its summary, then click **Review deployments**, select `release`, and click **Approve and deploy**.
+5. The pre-release is under **Releases** on the repository's page.
+
+## To stop
+
+- A run that waits for approval: **Review deployments**, select `release`, **Reject**. Nothing is published.
+- A run in progress: open it under **Actions** and click **Cancel workflow**.
+- All publishing: in the **Variables** tab above, delete `NOVA_PUBLISH_RELEASES` or set it to anything but `true`.
+  New tags are then dry runs. A run already waiting for approval read the variable before: reject it too.
+- A test build already published: **Releases**, the bin icon next to it, **Delete this release**. The tag stays; the
+  next build takes the next `<N>`. Copies already downloaded are not affected.

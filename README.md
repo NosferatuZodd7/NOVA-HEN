@@ -137,6 +137,7 @@ fixtures/host/      fixture for the simulated host platform
 - [`docs/SECURITY_THREAT_MODEL.md`](docs/SECURITY_THREAT_MODEL.md): assets, adversaries, no-TLS limitation, mitigations and tests
 - [`docs/BASELINE_BUILDS.md`](docs/BASELINE_BUILDS.md): exact host and console build commands, toolchain versions, results
 - [`docs/HARDWARE_TEST_PLAN.md`](docs/HARDWARE_TEST_PLAN.md): the PS4/PS5 hardware test plan and results template
+- [`docs/releases/README.md`](docs/releases/README.md): test builds (tags `v<version>-dev.<N>`), how one is published and stopped
 - [`docs/COMPATIBILITY_MATRIX.md`](docs/COMPATIBILITY_MATRIX.md): the minimum capability set for the apps, the maintainer's priorities mapped to v1, and what each backend supports
 - [`CHANGELOG.md`](CHANGELOG.md), [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)
 

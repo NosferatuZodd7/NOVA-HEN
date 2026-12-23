@@ -10,6 +10,8 @@ protocol version.
   informs. `bridge_version` keeps its value, now taken from the project's version. New CMake variable
   `NOVA_HEN_RELEASE` (`cmake/release.cmake`), refused outside `release.yml`; `make-release.sh` refuses an ELF that does
   not announce exactly its tag's version. `v0.1.0-dev.1` and `v0.1.0-dev.2` do not send the field.
+- NOVA-SDK pin moved from `574ff14` to `9e601fe`: `bridge_release`, and a total limit for each request of its client
+  (the tests' side only).
 - NOVA-SDK pin moved from `843ce4f` to `574ff14`: draft 1.2 `storage.getSpace` and the stricter `console.notify`, both
   below.
 - Draft 1.2 `storage.getSpace` (NOVA-SDK PROTOCOL.md §10.6): free and total bytes of one disk, asked for by a name from

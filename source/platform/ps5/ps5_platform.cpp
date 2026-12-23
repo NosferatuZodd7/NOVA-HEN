@@ -14,6 +14,7 @@
 #include <unistd.h>
 #include <sys/utsname.h>
 
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -175,6 +176,23 @@ public:
     }
 };
 
+// Draft 1.2 (nova-sdk PROTOCOL.md §10.6), not released, needs a hardware test. statfs() of the fixed places of
+// services/disk_space.cpp (from community projects, not from the SDK): nothing is opened or listed. Off unless
+// features.disk_space.
+class Disks final : public IDisksProvider {
+public:
+    ProviderSupport support() const override {
+        return supported({"draft 1.2: not released, needs hardware test", "off unless features.disk_space is true in the config",
+                          "free and total bytes of the internal disk, the external one and USB drives; not the M.2"});
+    }
+    int stat_place(const std::string& place, DiskStat& out) const override {
+        struct statfs s {};
+        if (statfs(place.c_str(), &s) != 0) return errno;
+        out = {std::string(s.f_mntonname, ::strnlen(s.f_mntonname, sizeof s.f_mntonname)), s.f_bsize, s.f_blocks, s.f_bavail};
+        return 0;
+    }
+};
+
 // Draft 1.2 (nova-sdk PROTOCOL.md §10.5), not released, needs a hardware test. Reads the fixed sysctl list of
 // discovery.probe by MIB (the same call os_release() uses), never writes one. Off unless features.discovery.
 class Discovery final : public IDiscoveryProvider {
@@ -290,6 +308,7 @@ Platform make_platform(const std::string& data_dir) {
     p.files = std::make_unique<Files>();
     p.klog = std::make_unique<Klog>();
     p.discovery = std::make_unique<Discovery>();
+    p.disks = std::make_shared<Disks>();
     return p;
 }
 

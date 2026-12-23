@@ -1,4 +1,4 @@
-set(NOVA_HEN_TESTS common jobs profiles services bridge security transport files_klog)
+set(NOVA_HEN_TESTS common jobs profiles services bridge security transport files_klog disk_space)
 foreach(t ${NOVA_HEN_TESTS})
   add_executable(test_${t} test_${t}.cpp)
   target_link_libraries(test_${t} PRIVATE nova_hen_platform_host)

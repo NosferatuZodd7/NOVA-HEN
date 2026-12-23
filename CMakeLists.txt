@@ -10,7 +10,7 @@ set_property(CACHE NOVA_HEN_PLATFORM PROPERTY STRINGS host ps4 ps5)
 set(NOVA_SDK_DIR "${CMAKE_SOURCE_DIR}/../nova-sdk" CACHE PATH "nova-sdk checkout (provides nova::protocol)")
 # NOVA-SDK commit this tree is tested against; keep NOVA_SDK_REF in .github/workflows/ci.yml and release.yml
 # equal (the release_files test compares them).
-set(NOVA_SDK_COMMIT "843ce4fa2d45a0d4639321cefa14d184efc766b0")  # fetched when NOVA_SDK_DIR is absent
+set(NOVA_SDK_COMMIT "1ba4a0000093c72a2337695aeb24173a3408cf25")  # fetched when NOVA_SDK_DIR is absent
 option(NOVA_HEN_BUILD_TESTS "Build NOVA-HEN tests (host only)" ON)
 option(NOVA_HEN_SDK_CLIENT "Also build nova::client from nova-sdk for the integration test" ON)
 option(NOVA_HEN_WERROR "Treat warnings as errors" OFF)
@@ -94,6 +94,7 @@ add_library(nova_hen_core STATIC
   source/services/storage/storage.cpp
   source/services/files/files.cpp
   source/services/klog/klog_relay.cpp
+  source/services/disk_space/disk_space.cpp
   source/services/updates/updates.cpp
   source/services/recovery/recovery.cpp
   source/bridge/server/rate_limiter.cpp

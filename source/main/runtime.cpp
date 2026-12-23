@@ -152,17 +152,19 @@ Outcome<std::unique_ptr<Runtime>> Runtime::create(Platform platform, RuntimeOpti
     if (r.platform_.discovery && !features.discovery && console) r.platform_.discovery = std::make_unique<DiscoveryOff>();
     r.files_ = std::make_unique<FilesService>(r.platform_.files.get(), dir, r.bus_);
     r.klog_ = std::make_unique<KlogRelay>(r.platform_.klog.get(), *r.clock_);
+    r.disks_ = std::make_unique<DiskSpaceService>(r.platform_.disks, features.disk_space, *r.log_);
     bridge::BridgeDeps deps{*r.clock_,   *r.log_,      r.bus_,       *r.config_, r.platform_, *r.jobs_,
                             *r.profiles_, *r.plugins_, *r.telemetry_, *r.diagnostics_, *r.games_, compat,
                             dir,          r.opts_.lan_enabled.value_or(cfg.bridge.lan_enabled)};
     deps.files = r.files_.get();
     deps.klog = r.klog_.get();
+    deps.disks = r.disks_.get();
     deps.notify = features.notify;
     deps.screen_approval = features.screen_approval;
-    if (features.notify || features.screen_approval || features.files || features.discovery)
+    if (features.notify || features.screen_approval || features.files || features.discovery || features.disk_space)
         r.log_->log(LogLevel::Warn, "config", std::string("draft 1.2 features on (not hardware tested):") + (features.notify ? " notify" : "") +
                                                   (features.screen_approval ? " screen_approval" : "") + (features.files ? " files" : "") +
-                                                  (features.discovery ? " discovery" : ""));
+                                                  (features.discovery ? " discovery" : "") + (features.disk_space ? " disk_space" : ""));
     r.bridge_ = std::make_unique<bridge::Bridge>(deps);
     Status s = r.bridge_->init();
     if (!s) return R::from(s);

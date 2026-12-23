@@ -207,6 +207,22 @@ public:
     virtual Outcome<Json> sysctl(const std::string& name, bool integer) const = 0;
 };
 
+// Draft 1.2 (PROTOCOL.md §10.6): what one statfs() call says about a place. The Bridge decides from it whether the
+// disk is there (services/disk_space.hpp).
+struct DiskStat {
+    std::string mounted_on;  // f_mntonname: where the file system that answered is mounted
+    std::uint64_t block_size = 0, blocks = 0;
+    std::int64_t available_blocks = 0;  // without the system's reserve; negative when it is in use
+};
+
+class IDisksProvider {
+public:
+    virtual ~IDisksProvider() = default;
+    virtual ProviderSupport support() const = 0;
+    // 0, or the errno of the failed call. May block for as long as a drive does not answer: runs off the Bridge's threads.
+    virtual int stat_place(const std::string& place, DiskStat& out) const = 0;
+};
+
 // Console UI used by pairing. Elevated scopes need an explicit console approval.
 class INotifier {
 public:
@@ -257,6 +273,7 @@ struct Platform {
     std::unique_ptr<IFilesProvider> files;  // null: files.read unsupported
     std::unique_ptr<IKlogProvider> klog;    // null: klog.read unsupported
     std::unique_ptr<IDiscoveryProvider> discovery;  // null: discovery.probe unsupported
+    std::shared_ptr<IDisksProvider> disks;          // null: storage.space unsupported; shared with a read in progress
 };
 
 }  // namespace nova::hen

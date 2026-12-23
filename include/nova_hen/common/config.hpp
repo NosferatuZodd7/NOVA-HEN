@@ -45,6 +45,7 @@ struct Config {
         bool screen_approval = false;  // privileged scopes approved by a code shown on the screen only (§10.4)
         bool files = false;            // files.* on a console (§10.1); the simulated host follows its fixture
         bool discovery = false;        // discovery.probe on a console (§10.5); the host follows its fixture
+        bool disk_space = false;       // storage.getSpace (§10.6)
     } features;
 
     // Address the Bridge binds to: loopback unless LAN access was opted in.

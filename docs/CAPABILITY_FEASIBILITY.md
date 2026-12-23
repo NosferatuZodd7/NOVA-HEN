@@ -1330,6 +1330,14 @@ The only A item, notify, is also what makes such an approval possible. So it com
 - **Scope.** New `READ_DISCOVERY`, opt-in, no approval.
 - **State.** Build verified only; HARDWARE_TEST_PLAN.md A18 records which keys exist per firmware.
 
+**(e) Free disk space, read-only (A, both consoles; off by default).**
+
+- **Bridge method.** `storage.getSpace {disk}` (nova-sdk PROTOCOL.md §10.6): free and total bytes of the internal disk, the external one or a USB drive, by name.
+- **Why A.** `statfs()` is declared in both SDKs (ps4-payload-sdk v0.9: target/include/sys/mount.h:960; ps5-payload-sdk v0.50: target/include/sys/mount.h:947). NOVA already calls it for its data directory and the USB roots.
+- **Not proven.** The places (`/user`, `/mnt/ext0`, `/mnt/usb0..7`) come from community projects, not from the SDKs, and an activator may not let a payload see one of them. `statfs()` on a place with nothing mounted answers for the parent's file system, so the numbers count only when `f_mntonname` is the place itself.
+- **Scope.** The existing `READ_TELEMETRY`; no new pairing. Off by default (`features.disk_space`) until a hardware test.
+- **State.** Build verified only; HARDWARE_TEST_PLAN.md A19.
+
 **Exit criteria for v1.2.**
 - Conformance covers:
   - the confirmation flow (wrong code, expiry, another device);
@@ -1418,7 +1426,7 @@ The only A item, notify, is also what makes such an approval possible. So it com
 | `READ_SAVES` | no (never tv) | no | `saves.list`, `saves.backup` |
 | `MANAGE_SAVES` | no | yes (pairing) + per-operation | `saves.restore` |
 
-Existing scopes reused: `READ_SYSTEM` (`power.getState`, `jobs.get`, `jobs.list`, events) and `MANAGE_JOBS` (`jobs.cancel`).
+Existing scopes reused: `READ_SYSTEM` (`power.getState`, `jobs.get`, `jobs.list`, events), `READ_TELEMETRY` (`storage.getSpace`) and `MANAGE_JOBS` (`jobs.cancel`).
 
 ### 5.10 Design proposal: file bytes and opaque save copies (no code)
 

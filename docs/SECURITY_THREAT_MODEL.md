@@ -225,5 +225,13 @@ directory a default FTP server does not serve. Guidance: do not run an open FTP
   values over 1024 code points are withheld. The rule is a floor that removes
   more than it must; the log gets key statuses, never values. One probe per
   device in 10 s.
+- Draft 1.2 `storage.getSpace` (`features.disk_space`, off by default): any
+  paired client with the default `READ_TELEMETRY` can ask how much room one of
+  ten named disks has. A name is matched against a closed list and NOVA maps it
+  to its place, so no path crosses the protocol in either direction; the error
+  for anything else does not repeat it. It is one `statfs()` call: nothing is
+  opened, listed or written. A drive that does not answer holds one thread and
+  the later reads (refused with `CAPABILITY_UNAVAILABLE`), never a connection
+  or the shutdown.
 - Nothing has been tested on a console; console-specific behaviour (file
   permissions, socket limits, notification delivery) is unverified.

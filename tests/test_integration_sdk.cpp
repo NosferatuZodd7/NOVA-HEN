@@ -103,5 +103,44 @@ TEST(sdk_client_pair_login_capabilities_jobs_events) {
     server.stop();
 }
 
+// Draft 1.2 storage.getSpace (PROTOCOL.md §10.6), off (the default) and on. READ_TELEMETRY is a default scope, so
+// credentials from before the feature work.
+TEST(sdk_client_disk_space) {
+    for (bool on : {false, true}) {
+        nova::hen::Config::Features f;
+        f.disk_space = on;
+        nht::Env env(nht::fixture_path(), -1, f);
+        REQUIRE(env.rt != nullptr);
+        nova::hen::bridge::BridgeServer server(env.bridge(), env.rt->log(), {"127.0.0.1", 0, 8, 2000});
+        REQUIRE(server.start().is_ok());
+        nova::Client client;
+        nova::ConnectionOptions opts;
+        opts.endpoint.port = server.port();
+        opts.reconnect.enabled = false;
+        REQUIRE(client.connect(opts).ok());
+        auto ticket = client.pair_begin("disk-test", nova::ClientKind::Tv).get();  // the kind's default scopes
+        REQUIRE(ticket.ok());
+        auto paired = client.pair_complete(*ticket, env.last_code).get();
+        REQUIRE(paired.ok());
+        REQUIRE(client.login(paired->credentials).get().ok());
+        auto cap = client.capability("storage.space");
+        REQUIRE(cap.has_value());
+        CHECK_EQ(cap->supported, on);
+        auto in = client.storage().get_space("internal").get();
+        if (!on) {
+            CHECK(in.code() == nova::ErrorCode::CapabilityUnsupported);
+        } else {
+            REQUIRE(in.ok());
+            CHECK(in->free_bytes == 30140817ull * 4096 && in->total_bytes == 241124590ull * 4096);
+            auto usb7 = client.storage().get_space("usb7").get();
+            CHECK(usb7.ok() && !usb7->available && !usb7->free_bytes);
+            CHECK(client.storage().get_space("usb1").get().code() == nova::ErrorCode::CapabilityUnavailable);
+        }
+        CHECK(client.system().get_status().get().ok());
+        client.disconnect();
+        server.stop();
+    }
+}
+
 NHT_MAIN()
 #endif

@@ -315,6 +315,29 @@ private:
     Section s_;
 };
 
+// Draft 1.2: simulated statfs() answers ("places": {PATH: {"block_size", "blocks", "available_blocks"}}). A place that
+// is not listed answers as a console does with no disk there: for the file system of a parent directory.
+class HostDisks final : public IDisksProvider {
+public:
+    explicit HostDisks(json j) : s_{std::move(j)} {}
+    ProviderSupport support() const override { return s_.support(); }
+    int stat_place(const std::string& place, DiskStat& out) const override {
+        const json places = s_.j.value("places", json::object());
+        auto it = places.find(place);
+        if (it == places.end()) {
+            out = {"/", 4096, 1000, 500};
+            return 0;
+        }
+        if (it->contains("errno")) return it->at("errno").get<int>();
+        out = {place, it->at("block_size").get<std::uint64_t>(), it->at("blocks").get<std::uint64_t>(),
+               it->at("available_blocks").get<std::int64_t>()};
+        return 0;
+    }
+
+private:
+    Section s_;
+};
+
 class HostHen final : public IHenProvider {
 public:
     explicit HostHen(json j) : j_(std::move(j)) {}
@@ -433,6 +456,7 @@ Outcome<Platform> make_host_platform(const HostOptions& opts) {
     if (f.contains("files"))
         p.files = std::make_unique<HostFiles>(sect("files"), opts.files_dir.empty() ? opts.data_dir + "-sim-files" : opts.files_dir);
     if (f.contains("klog")) p.klog = std::make_unique<HostKlog>(sect("klog"), opts.klog_port);
+    if (f.contains("disks")) p.disks = std::make_shared<HostDisks>(sect("disks"));
     if (f.contains("discovery")) p.discovery = std::make_unique<HostDiscovery>(sect("discovery"));
     return Outcome<Platform>::ok(std::move(p));
 }

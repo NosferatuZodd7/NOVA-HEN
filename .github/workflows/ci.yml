@@ -13,7 +13,7 @@ permissions:
 # for it (NOVA_SDK_DIR defaults to ../nova-sdk).
 # Same commit as NOVA_SDK_COMMIT in CMakeLists.txt.
 env:
-  NOVA_SDK_REF: 843ce4fa2d45a0d4639321cefa14d184efc766b0
+  NOVA_SDK_REF: 1ba4a0000093c72a2337695aeb24173a3408cf25
 
 jobs:
   host:
@@ -52,11 +52,11 @@ jobs:
           cmake --build build-sdk -j2 --target nova-conformance
           python3 nova-sdk/conformance/run_with_bridge.py --conformance build-sdk/conformance/nova-conformance \
             -- --limits --revoke-self -- build/nova-bridge-host --port 0
-          # Draft 1.2 features (off by default) turned on: console.notify and approval by on-screen code.
+          # Draft 1.2 features (off by default) turned on: console.notify, approval by on-screen code, disk space.
           # Absolute fixture path: run_with_bridge.py starts the bridge in a temporary directory.
           python3 nova-sdk/conformance/run_with_bridge.py --conformance build-sdk/conformance/nova-conformance \
             -- --limits --revoke-self -- build/nova-bridge-host --port 0 \
-            --fixtures "$PWD/NOVA-HEN/fixtures/host/default.json" --notify --screen-approval
+            --fixtures "$PWD/NOVA-HEN/fixtures/host/default.json" --notify --screen-approval --disk-space
 
   sanitizers:
     runs-on: ubuntu-latest

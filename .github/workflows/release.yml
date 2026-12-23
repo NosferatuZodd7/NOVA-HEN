@@ -23,7 +23,7 @@ permissions:
   contents: read
 
 env:
-  NOVA_SDK_REF: 843ce4fa2d45a0d4639321cefa14d184efc766b0 # NOVA_SDK_COMMIT in CMakeLists.txt; the release_files test compares them
+  NOVA_SDK_REF: 1ba4a0000093c72a2337695aeb24173a3408cf25 # NOVA_SDK_COMMIT in CMakeLists.txt; the release_files test compares them
 
 jobs:
   request:

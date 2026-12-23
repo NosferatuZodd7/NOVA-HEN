@@ -52,6 +52,7 @@ CapabilityRegistry::Live live_capabilities(const BridgeDeps& d) {
     if (d.files) live["files.read"] = [f = d.files] { return f->support(); };
     if (d.klog) live["klog.read"] = [k = d.klog] { return k->support(); };
     if (d.platform.discovery) live["discovery.probe"] = [p = d.platform.discovery.get()] { return p->support(); };
+    if (d.disks) live["storage.space"] = [s = d.disks] { return s->support(); };
     if (d.notify)
         live["console.notify"] = [n = d.platform.notifier.get()] {
             return ProviderSupport{n->has_screen(), true,

@@ -23,6 +23,7 @@
 #include "nova_hen/common/diagnostics.hpp"
 #include "nova_hen/common/jobs.hpp"
 #include "nova_hen/common/profiles.hpp"
+#include "nova_hen/services/disk_space.hpp"
 #include "nova_hen/services/files.hpp"
 #include "nova_hen/services/game_context.hpp"
 #include "nova_hen/services/klog_relay.hpp"
@@ -62,6 +63,7 @@ struct BridgeDeps {
     bool lan_enabled = false;  // effective value (config or command line)
     FilesService* files = nullptr;  // draft 1.2; null: files.read unsupported
     KlogRelay* klog = nullptr;      // draft 1.2; null: klog.read unsupported
+    DiskSpaceService* disks = nullptr;  // draft 1.2; null: storage.space unsupported
     bool notify = false;            // draft 1.2 console.notify (config features.notify)
     bool screen_approval = false;   // draft 1.2 approval by on-screen code (config features.screen_approval)
 };

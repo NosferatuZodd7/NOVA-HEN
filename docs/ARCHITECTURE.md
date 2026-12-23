@@ -64,6 +64,7 @@ Rules that hold across the tree:
 | `IProcessObserver` | read-only process metadata (pid, name, title id) |
 | `IPluginProvider` | plugin discovery and load result (no isolation claimed) |
 | `IStorageProvider` | allow-listed storage roots and free space |
+| `IDisksProvider` | `statfs()` numbers for the disks of `storage.getSpace` (draft 1.2) |
 | `ICaptureProvider` | screenshot capture |
 | `ITelemetryProvider` | metrics with quality measured/estimated/unavailable |
 | `IUpdateProvider` | running version, request activation of a staged update |

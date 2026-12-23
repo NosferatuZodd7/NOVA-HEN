@@ -32,6 +32,14 @@
   },
   "klog": {"supported": true, "port": 0,
            "limitations": ["draft 1.2: not released, needs hardware test", "simulated: set the port with --klog-port"]},
+  "disks": {
+    "supported": true,
+    "limitations": ["draft 1.2: not released, needs hardware test"],
+    "places": {"/user": {"block_size": 4096, "blocks": 241124590, "available_blocks": 30140817},
+               "/mnt/ext0": {"block_size": 65536, "blocks": 305177535, "available_blocks": -12},
+               "/mnt/usb0": {"block_size": 32768, "blocks": 976896, "available_blocks": 32},
+               "/mnt/usb1": {"errno": 5}}
+  },
   "discovery": {
     "supported": true,
     "limitations": ["draft 1.2: not released, needs hardware test"],

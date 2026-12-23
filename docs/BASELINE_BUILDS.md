@@ -45,7 +45,7 @@ runner's default compiler.
 
 NOVA-SDK's black-box conformance tool, against the simulated host Bridge
 (NOVA-SDK v1 freeze candidate 2 plus draft 1.2, `4480563`, the commit
-`NOVA_SDK_COMMIT` in `CMakeLists.txt` pinned then; now `843ce4f`):
+`NOVA_SDK_COMMIT` in `CMakeLists.txt` pinned then; now `1ba4a00`):
 
 ```sh
 python3 ../nova-sdk/conformance/run_with_bridge.py --conformance /path/to/nova-conformance \
@@ -132,6 +132,26 @@ Conformance (`--limits --revoke-self`, `nova-bridge-host --port 0`), NOVA-SDK
 Host tests: 10/10 with GCC, Clang, ASan+UBSan and TSan. No `std::regex` left
 in the runtime. On PS4/PS5 the probe is off unless `features.discovery` is
 true. Build verified only.
+
+### Draft 1.2 free disk space (NOVA-SDK `1ba4a00`)
+
+Conformance (`--limits --revoke-self`, `nova-bridge-host --port 0`), NOVA-SDK
+`1ba4a00` (free disk space checks):
+
+| Host Bridge options | Result |
+|---|---|
+| built-in fixture | 84 passed, 0 failed, 9 skipped (`space.unsupported` passes: off by default) |
+| `--fixtures fixtures/host/default.json` | 97 passed, 0 failed, 7 skipped |
+| same, `--notify --screen-approval --disk-space` | 104 passed, 0 failed, 4 skipped (`space.*` all pass) |
+
+Old against new, without `--limits --revoke-self`: the conformance tool of
+NOVA-SDK `843ce4f` against this Bridge passes with the feature off and on; a
+client of `1ba4a00` against a Bridge pinned to `843ce4f` does not find
+`storage.space` in the manifest, gets `METHOD_NOT_FOUND` when it asks anyway,
+and stays connected.
+
+Host tests: 12/12 with GCC. On PS4/PS5 the feature is off unless
+`features.disk_space` is true. Build verified only.
 
 ## Console payloads (cross-build only)
 

@@ -5,6 +5,16 @@ protocol version.
 
 ## Unreleased
 
+- Draft 1.2 `storage.getSpace` (NOVA-SDK PROTOCOL.md §10.6; pin moved from `843ce4f` to `1ba4a00`, which adds it):
+  free and total bytes of one disk, asked for by a name from a fixed list (`internal`, `external`, `usb0`..`usb7`);
+  NOVA alone maps a name to its place, and a path is refused. **Off** unless `config.json` sets `"features":
+  {"disk_space": true}`. Scope `READ_TELEMETRY`, a default, so a paired app needs no new pairing. The numbers come
+  from one `statfs()` call and count only when its `f_mntonname` is exactly the disk's place; otherwise the disk is
+  `available: false`, with no number. Impossible or overflowing numbers and a failed call are
+  `CAPABILITY_UNAVAILABLE`. One read at a time, on its own thread, and a request waits at most 2 s, so a drive that
+  does not answer blocks neither a connection nor the shutdown. Host: fixture `disks`, `nova-bridge-host
+  --disk-space`; CI's second conformance run has it on. New test program `disk_space`, and `sdk_client_disk_space`
+  in `integration_sdk`. HARDWARE_TEST_PLAN.md A19. **Build verified and host tests only**: never run on a console.
 - Test builds for the apps to download: `tools/release/make-release.sh` also writes `nova-hen-manifest.json` (tag,
   version, this repository's commit, the NOVA-SDK commit and its protocol version, and each ELF's name, size and
   SHA-256), and `release.yml` publishes it with the other files. Release tags are now only `v<version>-dev.<N>`,

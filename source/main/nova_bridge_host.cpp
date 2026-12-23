@@ -37,6 +37,8 @@ void usage() {
         "                      printed as SIMULATED SCREEN lines\n"
         "  --screen-approval   draft 1.2 approval by a code on the (simulated) screen only\n"
         "                      (features.screen_approval)\n"
+        "  --disk-space        draft 1.2 storage.getSpace on (features.disk_space): the fixture's\n"
+        "                      simulated disks\n"
         "  --session-ttl-ms N  session lifetime in ms (tests only, e.g. conformance session.expiry)\n"
         "  --verbose           echo logs to stderr\n"
         "The pairing code is printed to stdout. Everything platform-side is simulated.");
@@ -87,9 +89,9 @@ int main(int argc, char** argv) {
             ho.klog_port = static_cast<int>(p);
         } else if (a == "--approve-elevated") {
             approve = true;
-        } else if (a == "--notify" || a == "--screen-approval") {
+        } else if (a == "--notify" || a == "--screen-approval" || a == "--disk-space") {
             if (!ro.features) ro.features = Config::Features{};
-            (a == "--notify" ? ro.features->notify : ro.features->screen_approval) = true;
+            (a == "--notify" ? ro.features->notify : a == "--disk-space" ? ro.features->disk_space : ro.features->screen_approval) = true;
         } else if (a == "--session-ttl-ms") {
             const std::string v = next();
             char* end = nullptr;

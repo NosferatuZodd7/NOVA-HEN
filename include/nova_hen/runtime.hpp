@@ -64,8 +64,9 @@ private:
     std::unique_ptr<DiagnosticsManager> diagnostics_;
     std::unique_ptr<GameContextService> games_;
     std::unique_ptr<UpdateStager> updates_;
-    std::unique_ptr<FilesService> files_;  // before bridge_: the Bridge refers to both
+    std::unique_ptr<FilesService> files_;  // before bridge_: the Bridge refers to these three
     std::unique_ptr<KlogRelay> klog_;
+    std::unique_ptr<DiskSpaceService> disks_;
     std::unique_ptr<bridge::Bridge> bridge_;
     std::unique_ptr<bridge::BridgeServer> server_;
     std::vector<std::string> config_warnings_;

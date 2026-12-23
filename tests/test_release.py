@@ -119,21 +119,28 @@ class MakeRelease(unittest.TestCase):
             self.refused("lacks nova-hen-ps5.elf")
 
 
-    # check-request.sh and publish.sh, with a `gh` that answers from `tags` ({name: commit}) and writes down what it is
-    # asked to create: the tag comes with the release, on the target.
+    # check-request.sh and publish.sh, with a `gh` that answers from `state` and writes down what it is asked to create:
+    # the tag comes with the release, on the target. An answer that is None is a call that fails.
     GH = """#!/usr/bin/env python3
-import json, os, sys
+import json, os, subprocess, sys
 state = json.load(open(os.environ["STATE"]))
 a = sys.argv[1:]
-if a[0] == "api" and "/git/matching-refs/tags/" in a[1]:
-    if state["down"]:
+def answer(key, value):
+    if state[key] is None:
         sys.exit(1)
+    print(value())
+def jq(data):
+    return subprocess.run(["jq", a[a.index("--jq") + 1]], input=json.dumps(data), check=True, capture_output=True,
+                          text=True).stdout.strip().strip('"')
+if a[:2] == ["api", "repos/o/r/environments/release"]:
+    answer("rules", lambda: jq({"protection_rules": [{"type": t} for t in state["rules"]]}))
+elif a[0] == "api" and a[1].startswith("repos/o/r/git/matching-refs/tags/"):
     asked = "refs/tags/" + a[1].split("/tags/", 1)[1]
-    refs = ["refs/tags/" + t for t in state["tags"]]
-    assert a[2] == "--jq" and '.ref == "%s"' % asked in a[3], a
-    print("true" if asked in [r for r in refs if r.startswith(asked)] else "false")
-elif a[0] == "api" and "/git/ref/tags/" in a[1]:
-    print(state["tags"][a[1].rsplit("/", 1)[1]])
+    answer("tags", lambda: jq([{"ref": r} for r in ["refs/tags/" + t for t in state["tags"]] if r.startswith(asked)]))
+elif a[:2] == ["api", "repos/o/r/releases?per_page=100"]:
+    answer("releases", lambda: jq([{"tag_name": t} for t in state["releases"]]))
+elif a[0] == "api" and a[1].startswith("repos/o/r/git/ref/tags/"):
+    answer("lands", lambda: jq({"object": {"sha": state["tags"][a[1].rsplit("/", 1)[1]]}}))
 elif a[:2] == ["release", "create"]:
     state["created"].append(a[2:])
     state["tags"][a[2]] = state["lands"] or a[a.index("--target") + 1]
@@ -142,20 +149,21 @@ else:
 json.dump(state, open(os.environ["STATE"], "w"))
 """
 
-    def workflow_step(self, script, *args, tags=None, down=False, lands="", **env):
-        bin_dir, state = self.tmp / "bin", self.tmp / "state.json"
+    def workflow_step(self, script, *args, state=None, **env):
+        bin_dir, state_file = self.tmp / "bin", self.tmp / "state.json"
         bin_dir.mkdir(exist_ok=True)
         (bin_dir / "gh").write_text(self.GH)
         (bin_dir / "gh").chmod(0o755)
-        state.write_text(json.dumps({"tags": tags or {}, "down": down, "lands": lands, "created": []}))
+        state_file.write_text(json.dumps({"rules": ["branch_policy", "required_reviewers"], "tags": {}, "releases": [],
+                                          "lands": "", "created": [], **(state or {})}))
         output = self.tmp / "output"
         output.write_text("")
-        env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "STATE": str(state), "GITHUB_OUTPUT": str(output),
+        env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "STATE": str(state_file), "GITHUB_OUTPUT": str(output),
                "GITHUB_REPOSITORY": "o/r", "GITHUB_REF": "refs/heads/main", "GITHUB_SHA": self.commit,
                "DEFAULT_BRANCH": "main", "NOVA_PUBLISH_RELEASES": "true", "REQUESTED": TAG, **env}
         r = subprocess.run(["bash", str(self.root / "tools/release" / script), *map(str, args)], env=env,
                            capture_output=True, text=True)
-        return r, output.read_text(), json.loads(state.read_text())["created"]
+        return r, output.read_text(), json.loads(state_file.read_text())["created"]
 
     # What stops a request, before the build and after the approval alike.
     REFUSALS = [
@@ -166,12 +174,19 @@ json.dump(state, open(os.environ["STATE"], "w"))
         ("Only the default branch", {"GITHUB_REF": "refs/tags/main"}),
         ("NOVA_PUBLISH_RELEASES is not true", {"NOVA_PUBLISH_RELEASES": ""}),
         ("NOVA_PUBLISH_RELEASES is not true", {"NOVA_PUBLISH_RELEASES": "false"}),
-        ("already exists", {"tags": {TAG: "0" * 40, f"{TAG}0": "0" * 40}}),
-        ("could not be read", {"down": True}),
+        ("has no required reviewer", {"state": {"rules": []}}),
+        ("has no required reviewer", {"state": {"rules": ["wait_timer", "branch_policy"]}}),
+        ("'release' does not exist or cannot be read", {"state": {"rules": None}}),
+        (f"The tag {TAG} already exists", {"state": {"tags": {TAG: "0" * 40, f"{TAG}0": "0" * 40}}}),
+        ("tags could not be read", {"state": {"tags": None}}),
+        (f"A release {TAG} already exists", {"state": {"releases": [f"{TAG}0", TAG]}}),
+        ("releases could not be read", {"state": {"releases": None}}),
     ]
 
     def test_request(self):
-        r, output, _ = self.workflow_step("check-request.sh", tags={f"{TAG}0": "0" * 40})  # dev.10 is not dev.1
+        # dev.10 is not dev.1
+        r, output, _ = self.workflow_step("check-request.sh", state={"tags": {f"{TAG}0": "0" * 40},
+                                                                     "releases": [f"{TAG}0"]})
         self.assertEqual((r.returncode, output), (0, f"publish=true\ntag={TAG}\n"), r.stdout)
         # No version: a dry run, wherever it runs and whatever the variable says.
         for env in ({}, {"GITHUB_REF": "refs/heads/other"}, {"NOVA_PUBLISH_RELEASES": ""}):
@@ -198,9 +213,10 @@ json.dump(state, open(os.environ["STATE"], "w"))
                          {str(f) for f in self.out.iterdir() if f.name != "notes.md"})
 
         # A tag that did not land on the commit that was built is said.
-        r, _, _ = self.workflow_step("publish.sh", self.out, lands="1" * 40)
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("its tag is at 1111", r.stdout)
+        for message, lands in (("its tag is at 1111", "1" * 40), ("its tag could not be read", None)):
+            r, _, _ = self.workflow_step("publish.sh", self.out, state={"lands": lands})
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn(message, r.stdout)
 
     def test_publish_refusals(self):
         self.assertEqual(self.run_script().returncode, 0)
@@ -212,11 +228,16 @@ json.dump(state, open(os.environ["STATE"], "w"))
                 self.assertNotEqual(r.returncode, 0)
                 self.assertIn(message, r.stdout)
                 self.assertEqual(created, [])
-        with open(self.out / "nova-hen-ps4.elf", "ab") as f:
-            f.write(b"x")
-        r, _, created = self.workflow_step("publish.sh", self.out)
-        self.assertNotEqual(r.returncode, 0)
-        self.assertEqual(created, [])
+        # An ELF changed after it was assembled, alone and with its .sha256.
+        elf, data = self.out / "nova-hen-ps4.elf", self.data["ps4"] + b"x"
+        elf.write_bytes(data)
+        for checksum in (None, f"{hashlib.sha256(data).hexdigest()}  {elf.name}\n"):
+            if checksum:
+                (self.out / f"{elf.name}.sha256").write_text(checksum)
+            r, _, created = self.workflow_step("publish.sh", self.out)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("An ELF is not the one", r.stdout)
+            self.assertEqual(created, [])
 
 
 class Workflow(unittest.TestCase):
@@ -230,8 +251,17 @@ class Workflow(unittest.TestCase):
             self.assertEqual(waits, name == "publish", name)
             self.assertEqual("contents: write" in job, waits, name)
             self.assertEqual("publish.sh" in job, waits, name)
-        self.assertRegex(jobs["publish"], r"needs: \[.*\bpreflight\b.*\]")
-        self.assertIn('"required_reviewers"', jobs["preflight"])
+        # GitHub's own words, asked for before the build and again by the job that publishes.
+        self.assertIn("\n    if: needs.request.outputs.publish == 'true'\n", jobs["publish"])
+        asked = """        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED: ${{ inputs.version }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          NOVA_PUBLISH_RELEASES: ${{ vars.NOVA_PUBLISH_RELEASES }}
+        run: bash """
+        self.assertIn(asked + "tools/release/check-request.sh\n", jobs["request"])
+        self.assertIn(asked + "NOVA-HEN/tools/release/publish.sh dist\n", jobs["publish"])
+        self.assertNotIn("continue-on-error", text)
         self.assertRegex(text, r"(?m)^permissions:\n  contents: read\n")
 
 

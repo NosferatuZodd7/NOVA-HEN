@@ -15,8 +15,9 @@ protocol version.
   published yet. **Built and tested on the host only.**
 - `release.yml` is started by hand, with the version to publish (empty: a dry run), and no longer by a pushed tag:
   only from the default branch, with `NOVA_PUBLISH_RELEASES` and the approval of the `release` Environment as before.
-  GitHub makes the tag with the release, after the approval, on the commit that was built; a tag that exists is
-  refused (`tools/release/check-request.sh`, asked again right before `tools/release/publish.sh` publishes).
+  GitHub makes the tag with the release, after the approval, on the commit that was built; a tag or a release that
+  exists is refused. All of it is asked before the build (`tools/release/check-request.sh`) and again by the job that
+  publishes (`tools/release/publish.sh`), so running that job again alone does not skip the reviewer.
 - NOVA Bridge self-heal: a listening socket that fails is opened again on the same address and port with
   backoff (250 ms, doubling up to 8 s) instead of the accept loop spinning on it for ever; `system.getHealth` has
   a `listener` check, `degraded` with the reason meanwhile. Transient `accept()` errors (one aborted

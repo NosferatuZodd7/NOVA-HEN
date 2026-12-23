@@ -14,7 +14,8 @@ tag=$REQUESTED
 [ -n "$tag" ] || fail "No version was asked for. Nothing was published."
 [ "$(jq -r '.tag + " " + .commit' "$dist/nova-hen-manifest.json")" = "$tag $GITHUB_SHA" ] ||
     fail "The files are not those of $tag at $GITHUB_SHA. Nothing was published."
-(cd "$dist" && sha256sum -c --quiet nova-hen-ps4.elf.sha256 nova-hen-ps5.elf.sha256) ||
+(cd "$dist" && jq -r '.files[] | .sha256 + "  " + .name' nova-hen-manifest.json | sha256sum -c --quiet &&
+    sha256sum -c --quiet nova-hen-ps4.elf.sha256 nova-hen-ps5.elf.sha256) ||
     fail "An ELF is not the one that was assembled. Nothing was published."
 
 gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
@@ -23,6 +24,7 @@ gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --pr
     "$dist/nova-hen-manifest.json" \
     "$dist/LICENSE" "$dist/THIRD_PARTY_NOTICES.md" "$dist/LICENSE.NOVA-SDK" "$dist/LICENSE.nlohmann-json"
 
-at=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha) || at="an unknown commit"
+at=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha) ||
+    fail "$tag was published, but its tag could not be read: check that it is at $GITHUB_SHA."
 [ "$at" = "$GITHUB_SHA" ] || fail "$tag was published, but its tag is at $at, not $GITHUB_SHA: delete that release."
 echo "$tag published at $GITHUB_SHA"

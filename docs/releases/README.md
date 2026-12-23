@@ -10,7 +10,7 @@ otherwise the run stops with the reason:
 
 1. it runs on the default branch, and the full CI passes on that commit;
 2. the repository variable `NOVA_PUBLISH_RELEASES` is `true`;
-3. the tag does not exist: a build never takes the place of another;
+3. no tag and no release (not even a draft) has that version: a build never takes the place of another;
 4. the Environment `release` exists with a required reviewer, and the reviewer approves the run.
 
 Nobody pushes a tag. GitHub makes it with the release, after the approval, on the commit that was built.
@@ -37,20 +37,23 @@ The variable, only after the Environment exists:
 
 ## Each test build
 
-1. The commit is on GitHub and its CI is green. If it was tested on a console, its results are committed as
+1. The commit is on GitHub and all its checks are green (the commit message check is not part of the release run). If it was tested on a console, its results are committed as
    `docs/releases/<tag>.md` (from [TEMPLATE.md](TEMPLATE.md)); without that file the notes say "Not tested on hardware".
 2. **Actions**, then **release** in the left sidebar, then **Run workflow**. Optional rehearsal: leave the version empty.
    To publish: keep the default branch, type the version (`v0.1.0-dev.1`), **Run workflow**. Do not use **Draft a new
    release** and do not push the tag: a tag that exists is refused.
 3. When the run asks for a review, read its summary, then click **Review deployments**, select `release`, and click
-   **Approve and deploy**.
+   **Approve and deploy**. A run waits at most 30 days. If the default branch's workflows changed meanwhile, GitHub may
+   refuse to make the tag on the older commit: nothing is published, start a new run.
 4. The pre-release is under **Releases** on the repository's page.
 
 ## To stop
 
 - A run that waits for approval: **Review deployments**, select `release`, **Reject**. Nothing is published.
-- A run in progress: open it under **Actions** and click **Cancel workflow**.
+- A run in progress: open it under **Actions** and click **Cancel workflow**. Cancelled while publishing, it can leave
+  a draft under **Releases**: delete it, never publish it by hand. Until then that version is refused.
 - All publishing: in the **Variables** tab above, delete `NOVA_PUBLISH_RELEASES` or set it to anything but `true`.
-  A version asked for is then refused. Reject a run that already waits for approval too.
-- A test build already published: **Releases**, the bin icon next to it, **Delete this release**. The tag stays; the
-  next build takes the next `<N>`. Copies already downloaded are not affected.
+  A version asked for is then refused. Reject a run that already waits for approval too. Deleting the Environment is not
+  the way: GitHub makes it again, without the reviewer, when a job names it (the run then stops by itself).
+- A test build already published: **Releases**, the bin icon next to it, **Delete this release**. The tag stays, and
+  must: the next build takes the next `<N>`. Copies already downloaded are not affected.

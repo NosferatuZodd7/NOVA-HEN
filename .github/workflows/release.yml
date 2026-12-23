@@ -30,6 +30,9 @@ jobs:
     name: What was asked for
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # the Environment's rules
     outputs:
       publish: ${{ steps.check.outputs.publish }}
       tag: ${{ steps.check.outputs.tag }}
@@ -92,35 +95,18 @@ jobs:
           name: release
           path: dist/
           if-no-files-found: error
-          retention-days: 1
-
-  # Naming a missing Environment makes GitHub create it unprotected: publish only if the maintainer created it with a reviewer.
-  preflight:
-    name: Release settings
-    needs: [request, assemble]
-    if: needs.request.outputs.publish == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Check the Environment
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          stop() { echo "::error::$1"; printf '### Release stopped\n\n%s\n' "$1" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
-          settings=$(gh api "repos/$GITHUB_REPOSITORY/environments/release" 2>&1) ||
-            stop "The Environment 'release' does not exist or cannot be read. Create it with a required reviewer. Nothing was published."
-          jq -e 'any(.protection_rules[]?; .type == "required_reviewers")' <<<"$settings" > /dev/null ||
-            stop "The Environment 'release' has no required reviewer. Nothing was published."
+          retention-days: 30 # as long as a run may wait for the approval
 
   publish:
     name: Publish
-    needs: [request, assemble, preflight]
+    needs: [request, assemble]
     if: needs.request.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: release
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
         with:

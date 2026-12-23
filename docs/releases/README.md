@@ -28,23 +28,27 @@ The Environment:
 2. Name it `release` and click **Configure environment**.
 3. Select **Required reviewers**, enter your own account, and click **Save protection rules**. Leave **Prevent
    self-review** off if the runs are started with your account: with it on, you could not approve your own run. Leave
-   **Deployment branches and tags** on **No restriction**, or allow the default branch.
+   **Deployment branches and tags** on **No restriction**, or allow the default branch. Turn **Allow administrators to
+   bypass configured protection rules** off, so that nothing is published without the review.
 
 The variable, only after the Environment exists:
 
 1. **Settings**, then **Secrets and variables** in the sidebar, then **Actions**, then the **Variables** tab.
-2. **New repository variable**; **Name** `NOVA_PUBLISH_RELEASES`, **Value** `true`; **Add variable**.
+2. **New repository variable**; **Name** `NOVA_PUBLISH_RELEASES`, **Value** `true`; **Add variable**. Not a variable of
+   the Environment: that one would win over this switch in the job that publishes.
 
 ## Each test build
 
-1. The commit is on GitHub and all its checks are green (the commit message check is not part of the release run). If it was tested on a console, its results are committed as
-   `docs/releases/<tag>.md` (from [TEMPLATE.md](TEMPLATE.md)); without that file the notes say "Not tested on hardware".
+1. The commit is on GitHub and all its checks are green (the commit message check is not part of the release run). If it
+   was tested on a console, its results are committed as `docs/releases/<tag>.md` (from [TEMPLATE.md](TEMPLATE.md));
+   without that file the notes say "Not tested on hardware".
 2. **Actions**, then **release** in the left sidebar, then **Run workflow**. Optional rehearsal: leave the version empty.
    To publish: keep the default branch, type the version (`v0.1.0-dev.1`), **Run workflow**. Do not use **Draft a new
    release** and do not push the tag: a tag that exists is refused.
 3. When the run asks for a review, read its summary, then click **Review deployments**, select `release`, and click
    **Approve and deploy**. A run waits at most 30 days. If the default branch's workflows changed meanwhile, GitHub may
-   refuse to make the tag on the older commit: nothing is published, start a new run.
+   refuse to make the tag on the older commit: nothing is published, start a new run. While a run waits, later runs on
+   the same branch wait behind it, dry runs too: approve or reject it first.
 4. The pre-release is under **Releases** on the repository's page.
 
 ## To stop

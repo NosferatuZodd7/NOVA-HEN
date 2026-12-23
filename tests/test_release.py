@@ -262,6 +262,10 @@ class Workflow(unittest.TestCase):
         self.assertIn(asked + "tools/release/check-request.sh\n", jobs["request"])
         self.assertIn(asked + "NOVA-HEN/tools/release/publish.sh dist\n", jobs["publish"])
         self.assertNotIn("continue-on-error", text)
+        # A red CI stops the rest.
+        self.assertIn("\n    needs: [request, ci]\n", jobs["assemble"])
+        self.assertIn("\n    needs: [request, assemble]\n", jobs["publish"])
+        self.assertEqual([name for name in jobs if "actions: read" in jobs[name]], ["request", "publish"])
         self.assertRegex(text, r"(?m)^permissions:\n  contents: read\n")
 
 

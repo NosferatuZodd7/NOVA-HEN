@@ -200,9 +200,16 @@ directory a default FTP server does not serve. Guidance: do not run an open FTP
   when that trade-off is accepted.
 - Draft 1.2 `console.notify` (`features.notify`, off by default): a client
   with `NOTIFY_CONSOLE` can put short text on the TV. It is always prefixed
-  `NOVA (<client>):`, display-safe, at most 120 code points and 3 notices per
-  device in 30 s, so it cannot pass for a system message or the pairing
-  toast; its text is not logged.
+  `NOVA (<client>):`, display-safe and at most 120 code points, so it cannot
+  pass for a system message or the pairing toast. It is data, never a format
+  string. At most 3 notices per device and 6 for the console in 60 s, counted
+  by the Bridge; reconnecting or pairing again does not reset that. A text
+  that looks private (redaction v1 would change it, or six digits alone) is
+  refused; that is a floor, and the client name in the prefix is the one shown
+  at pairing, not checked. Neither errors nor the log repeat the text. The
+  console's call runs on its own thread, one at a time, in a slot apart from
+  the pairing toast's: a call that hangs costs one thread and further notices,
+  nothing else.
 - Listener self-heal (protocol 1.0 behaviour, no new capability): a listening
   socket that fails (poll reports an error, or `accept()` fails other than
   for one connection or for lack of descriptors) is closed and opened again

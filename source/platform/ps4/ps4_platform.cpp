@@ -260,11 +260,9 @@ public:
                             std::function<void(const std::string&)> report) override {
         toast_.post("NOVA pairing code: " + code + " (for '" + client + "')", std::move(still_pending), std::move(report));
     }
-    // Draft 1.2, off unless config `features` turns them on; the same single toast slot as the pairing toast.
+    // Draft 1.2, off unless config `features` turns them on. An on-screen code uses the pairing toast's slot.
     bool has_screen() const override { return true; }
-    bool show_notice(const std::string& text, std::function<void(const std::string&)> report) override {
-        return toast_.post(text, [] { return true; }, std::move(report));
-    }
+    Outcome<int> show_notice(const std::string& text) override { return notice_.show(text); }
     bool show_code_on_screen(const std::string& client, const std::string& code, const std::vector<std::string>& scopes,
                              std::function<bool()> still_pending, std::function<void(const std::string&)> report) override {
         std::string asked;
@@ -274,11 +272,13 @@ public:
     }
 
 private:
-    PairingToast toast_{[](const std::string& text) {
+    static int send(const std::string& text) {
         notify_request_t req{};
         std::strncpy(req.message, text.c_str(), sizeof req.message - 1);
         return sceKernelSendNotificationRequest(0, &req, sizeof req, 0);  // logged; 0 is no proof the toast showed
-    }};
+    }
+    PairingToast toast_{send};
+    PairingToast notice_{send};  // its own slot: a notice whose call hangs never holds back a pairing code
 };
 
 }  // namespace

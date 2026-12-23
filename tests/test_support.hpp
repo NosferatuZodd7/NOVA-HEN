@@ -72,6 +72,7 @@ struct Env {
     std::vector<std::function<void(const std::string&)>> toast_reports;  // and its outcome callback
     bool approve = false;
     std::vector<std::string> screen;  // draft 1.2: lines shown on the simulated console screen
+    std::function<int(const std::string&)> notice_call;  // the simulated console call of a notice, when set
     std::string last_screen_code;     // the code of the last "... PAIRING CODE <6 digits>" screen line
     std::unique_ptr<nova::hen::Runtime> rt;
 
@@ -97,6 +98,7 @@ struct Env {
             screen.push_back(line);
             if (line.size() > 6 && line.find("PAIRING CODE ") == line.size() - 19) last_screen_code = line.substr(line.size() - 6);
         };
+        ho.notice_call = [this](const std::string& text) { return notice_call ? notice_call(text) : (screen.push_back(text), 0); };
         auto p = host::make_host_platform(ho);
         RuntimeOptions ro;
         ro.features = features;

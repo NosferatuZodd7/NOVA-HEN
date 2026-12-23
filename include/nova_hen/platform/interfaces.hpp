@@ -222,17 +222,15 @@ public:
     }
     virtual Outcome<bool> confirm_elevated_scopes(const std::string& client_name,
                                                   const std::vector<std::string>& scopes) = 0;
-    // Draft 1.2 (nova-sdk PROTOCOL.md §10.3, §10.4), used only when config `features` turns them on. Both
-    // must return at once (the console call runs off the caller's thread) and return false when nothing was
-    // started (no screen, or a toast still in flight). `report` as for toast_pairing_code.
+    // Draft 1.2 (nova-sdk PROTOCOL.md §10.3, §10.4), used only when config `features` turns them on.
     virtual bool has_screen() const { return false; }
-    // A console.notify text, already prefixed and cleaned (nova::protocol::notice_text).
-    virtual bool show_notice(const std::string& /*text*/, std::function<void(const std::string& outcome)> report) {
-        report("not supported on this platform");
-        return false;
-    }
+    // A console.notify text, already prefixed and cleaned (nova::protocol::notice_text): the console call's status
+    // (negative: an error), with the outcomes of PairingToast::show. Must return within a few seconds, and never
+    // hold back a pairing code: its slot is its own.
+    virtual Outcome<int> show_notice(const std::string& /*text*/) { return Outcome<int>::unsupported("no screen on this platform"); }
     // Approval by on-screen code: the code, the client and the privileged scopes asked for, on the screen only
-    // (never on the output channel), and only while `still_pending()`. Never logs the code.
+    // (never on the output channel), and only while `still_pending()`. Never logs the code. Must return at once;
+    // false when nothing was started (no screen, or a toast still in flight). `report` as for toast_pairing_code.
     virtual bool show_code_on_screen(const std::string& /*client_name*/, const std::string& /*code*/,
                                      const std::vector<std::string>& /*scopes*/, std::function<bool()> /*still_pending*/,
                                      std::function<void(const std::string& outcome)> report) {

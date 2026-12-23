@@ -5,6 +5,16 @@ protocol version.
 
 ## Unreleased
 
+- Draft 1.2 `console.notify` stricter (NOVA-SDK PROTOCOL.md §10.3; pin moved from `843ce4f` to `02d5e13`): at most 3
+  notices per device and 6 for the whole console in any 60 s (was 3 per device in 30 s), counted by the Bridge in a
+  list of at most 6 entries that a reconnection, a revocation or a new pairing does not reset. A text that looks
+  private (redaction v1 would change it, or it has six digits alone) is `INVALID_REQUEST`; neither the error nor the
+  log repeats it. The Bridge now waits at most 2 s for the console's call and answers `BACKEND_ERROR` when the call
+  returns an error or does not return, instead of `{}`; the notice has its own toast slot on PS4 and PS5, so one that
+  hangs no longer holds back the pairing toast. Still **off** unless `features.notify`. New tests
+  `console_notify_refuses_private_text_and_never_repeats_it`, `console_notify_counts_per_device_and_for_the_whole_console`,
+  `console_notify_call_that_fails_or_hangs_leaves_the_bridge_alive`, `a_stuck_notice_does_not_hold_back_the_pairing_toast`.
+  HARDWARE_TEST_PLAN.md A16. **Build verified and host tests only**: never shown on a console.
 - Test builds for the apps to download: `tools/release/make-release.sh` also writes `nova-hen-manifest.json` (tag,
   version, this repository's commit, the NOVA-SDK commit and its protocol version, and each ELF's name, size and
   SHA-256), and `release.yml` publishes it with the other files. Release tags are now only `v<version>-dev.<N>`,

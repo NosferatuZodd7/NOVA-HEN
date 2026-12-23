@@ -3,6 +3,7 @@
 #include "nova_hen/common/bounds.hpp"
 
 #include <algorithm>
+#include <cstdio>
 
 #include <nova/protocol/auth.hpp>
 #include <nova/protocol/envelope.hpp>
@@ -57,7 +58,8 @@ CapabilityRegistry::Live live_capabilities(const BridgeDeps& d) {
             return ProviderSupport{n->has_screen(), true,
                                    {"draft 1.2: not released, needs hardware test",
                                     "plain toast \"NOVA (<client>): <text>\"; no delivery acknowledgement",
-                                    "at most 3 notices per device in 30 s; one toast at a time"}};
+                                    "at most 3 notices per device and 6 per console in 60 s, one at a time",
+                                    "a text that looks private (an address, an account, a path, a code) is refused"}};
         };
     return live;
 }
@@ -255,8 +257,8 @@ void Bridge::add_notification(const std::string& level, const std::string& title
     if (notes_.size() > kMaxNotifications) notes_.erase(notes_.begin());
 }
 
-// Draft 1.2 (nova-sdk PROTOCOL.md §10.3): params, then at most 3 notices per device in 30 s, then one toast at a
-// time. The text is not logged (it is the app's, and may be personal); its length is.
+// Draft 1.2 (nova-sdk PROTOCOL.md §10.3): params, then the device's and the console's limits, then one toast at a
+// time. The text is in no error and no log (it is the app's, and may be personal); its length is logged.
 json Bridge::console_notify(const RpcContext& ctx, const std::string& text) {
     auto s = find(ctx.conn_id);
     if (!s) throw RpcError(ErrorCode::Internal, "session gone");
@@ -266,26 +268,35 @@ json Bridge::console_notify(const RpcContext& ctx, const std::string& text) {
         client = s->client_name;
     }
     auto shown = P::notice_text(client, text);
-    if (!shown) throw RpcError(ErrorCode::InvalidRequest, "params.text has nothing displayable");
-    const std::int64_t now = d_.clock.mono_ms();
+    if (!shown) throw RpcError(ErrorCode::InvalidRequest, "params.text has nothing displayable or looks private (PROTOCOL.md 10.3)");
+    std::pair<std::string, std::int64_t> entry{ctx.device_id, 0};
     {
         std::lock_guard<std::mutex> lk(notes_mu_);
-        auto& times = notices_[ctx.device_id];
-        times.erase(std::remove_if(times.begin(), times.end(), [now](std::int64_t t) { return now - t >= 30'000; }), times.end());
-        if (times.size() >= 3)
-            throw RpcError(ErrorCode::RateLimited, "at most 3 notices per device in 30 s", {{"retry_after_ms", times.front() + 30'000 - now}});
-        times.push_back(now);
+        const std::int64_t now = entry.second = d_.clock.mono_ms();
+        auto left = [now](const auto& n) { return n.second + P::kNoticeWindowMs - now; };
+        notices_.erase(std::remove_if(notices_.begin(), notices_.end(), [&](const auto& n) { return left(n) <= 0; }), notices_.end());
+        std::int64_t wait = notices_.size() >= P::kMaxNoticesPerConsole ? left(notices_.front()) : 0;
+        std::size_t own = 0;
+        for (auto n = notices_.rbegin(); n != notices_.rend(); ++n)
+            if (n->first == ctx.device_id && ++own == P::kMaxNoticesPerDevice) wait = std::max(wait, left(*n));
+        if (wait > 0)
+            throw RpcError(ErrorCode::RateLimited, "too many notices from this device or on this console", {{"retry_after_ms", wait}});
+        notices_.push_back(entry);
     }
-    auto report = [log = &d_.log, id = ctx.device_id](const std::string& outcome) {
-        log->log(LogLevel::Info, "notify", "notice for " + id + ": " + outcome);
-    };
-    if (!d_.platform.notifier->show_notice(*shown, report)) {
+    auto sent = d_.platform.notifier->show_notice(*shown);
+    const bool nothing_sent = sent.code() == OutcomeCode::Unavailable, refused = sent && sent.value() < 0;
+    if (nothing_sent || refused) {  // nothing was shown: not counted
         std::lock_guard<std::mutex> lk(notes_mu_);
-        auto& times = notices_[ctx.device_id];
-        if (!times.empty()) times.pop_back();  // nothing was shown: not counted
-        throw RpcError(ErrorCode::RateLimited, "a notice is still being shown", {{"retry_after_ms", 1000}});
+        auto n = std::find(notices_.begin(), notices_.end(), entry);
+        if (n != notices_.end()) notices_.erase(n);
     }
-    d_.log.log(LogLevel::Info, "notify", "notice from " + ctx.device_id + " (" + std::to_string(P::utf8_length(text)) + " code points)");
+    if (nothing_sent) throw RpcError(ErrorCode::RateLimited, sent.message(), {{"retry_after_ms", 1000}});
+    char status[32] = "";
+    if (sent) std::snprintf(status, sizeof status, "request returned 0x%08X", static_cast<unsigned>(sent.value()));
+    d_.log.log(sent && !refused ? LogLevel::Info : LogLevel::Warn, "notify",
+               "notice from " + ctx.device_id + " (" + std::to_string(P::utf8_length(text)) + " code points): " + (sent ? status : sent.message()));
+    if (refused) throw RpcError(ErrorCode::BackendError, "the console refused the notice");
+    if (!sent) throw RpcError(to_error(sent.code(), sent.message()));
     return json::object();
 }
 

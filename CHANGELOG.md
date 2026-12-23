@@ -42,13 +42,15 @@ protocol version.
   always pre-releases; any other tag is refused, and so are a `GITHUB_SHA` that is not the checkout's commit and a
   `.sha256` that names another file. `release.yml` uses the pinned NOVA-SDK commit again (it still named `4480563`).
   New test `release_files` (`tests/test_release.py`): the script with made-up ELF files, and `NOVA_SDK_REF` in both
-  workflows equal to `NOVA_SDK_COMMIT`. How a release is made and stopped: docs/releases/README.md. Nothing
-  published yet. **Built and tested on the host only.**
+  workflows equal to `NOVA_SDK_COMMIT`. How a release is made and stopped: docs/releases/README.md. First
+  one: `v0.1.0-dev.1` (2026-12-23). **Built and tested on the host only.**
 - `release.yml` is started by hand, with the version to publish (empty: a dry run), and no longer by a pushed tag:
   only from the default branch, with `NOVA_PUBLISH_RELEASES` and the approval of the `release` Environment as before.
   GitHub makes the tag with the release, after the approval, on the commit that was built; a tag or a release that
   exists is refused. All of it is asked before the build (`tools/release/check-request.sh`) and again by the job that
   publishes (`tools/release/publish.sh`), so running that job again alone does not skip the reviewer.
+- `tools/release/publish.sh` also checks each ELF's size against the manifest before it publishes: an app refuses a
+  release where they differ.
 - NOVA Bridge self-heal: a listening socket that fails is opened again on the same address and port with
   backoff (250 ms, doubling up to 8 s) instead of the accept loop spinning on it for ever; `system.getHealth` has
   a `listener` check, `degraded` with the reason meanwhile. Transient `accept()` errors (one aborted

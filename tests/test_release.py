@@ -228,6 +228,19 @@ json.dump(state, open(os.environ["STATE"], "w"))
                 self.assertNotEqual(r.returncode, 0)
                 self.assertIn(message, r.stdout)
                 self.assertEqual(created, [])
+        # A wrong size in the manifest, or a console's file missing from it: the apps would refuse that release.
+        manifest = self.out / "nova-hen-manifest.json"
+        good = manifest.read_text()
+        for c in self.data:
+            for change in (lambda f: f[c].update(size=f[c]["size"] + 1), lambda f: f.pop(c)):
+                bad = json.loads(good)
+                change(bad["files"])
+                manifest.write_text(json.dumps(bad))
+                r, _, created = self.workflow_step("publish.sh", self.out)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn(f"The manifest gives nova-hen-{c}.elf another size", r.stdout)
+                self.assertEqual(created, [])
+        manifest.write_text(good)
         # An ELF changed after it was assembled, alone and with its .sha256.
         elf, data = self.out / "nova-hen-ps4.elf", self.data["ps4"] + b"x"
         elf.write_bytes(data)

@@ -181,6 +181,15 @@ directory a default FTP server does not serve. Guidance: do not run an open FTP
 - The pairing code is only as private as the loader's connection and the
   loading PC (L3), and, with the toast, the console screen and anything that
   mirrors it.
+- **Blocks draft 1.2 files:** a USB drive that stops answering is not handled.
+  `statfs()`, `lstat()`, `opendir()` and `readdir()` on it have no time limit:
+  one that hangs holds the thread that asked, and the thread that looks for
+  drives, which NOVA waits for when it stops. `features.files` stays off, in
+  tests too, until those reads have a 2 s limit, at most one stuck read per
+  disk that holds up no other, and a clean stop meanwhile, by the mechanism
+  draft 1.2 `storage.getSpace` has.
+- The free space of NOVA's own data directory (health check, storage service)
+  is read without that limit too. Low priority: it is the console's own disk.
 - Draft 1.2 files: a check-then-use race remains between the per-component
   `lstat()` checks and `lstat()`/`opendir()` of the final entry. A local
   process that swaps a directory for a link in that window could at most make

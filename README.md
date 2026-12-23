@@ -32,7 +32,7 @@ How they fit together: [docs/ECOSYSTEM.md](docs/ECOSYSTEM.md).
 | NOVA-SDK conformance checks (pinned SDK commit, see `NOVA_SDK_COMMIT`) | 🧪 | 0 failed (host); counts in [`docs/BASELINE_BUILDS.md`](docs/BASELINE_BUILDS.md) |
 | Random source | 🧪 | Probed at start; without one, pairing and login are refused (fail closed) |
 | PS4 / PS5 payloads (`nova-hen-ps4.elf`, `nova-hen-ps5.elf`), separate backends | 🧪 | Build verified (cross-built with ps4/ps5-payload-sdk); games, plugins, telemetry and capture report Unsupported |
-| Hardware | 🚧 | PS4: one partial run (firmware 11.00, nexHEN v1.05): start-up, log, LAN binding, pairing and events seen to work; no conformance run yet, so nothing is Device verified ([`docs/HARDWARE_TEST_PLAN.md`](docs/HARDWARE_TEST_PLAN.md#10-runs-so-far)). PS5: **never run** |
+| Hardware | 🚧 | PS4: partial runs on one console (nexHEN v1.05 and v1.10): start-up, log, LAN binding, pairing, events, free disk space and console notices seen to work; no conformance run yet, so nothing is Device verified ([`docs/HARDWARE_TEST_PLAN.md`](docs/HARDWARE_TEST_PLAN.md#10-runs-so-far)). PS5: **never run** |
 
 Everything platform-side is **simulated** in the host build (`source/platform/host`, fixtures in `fixtures/host`).
 

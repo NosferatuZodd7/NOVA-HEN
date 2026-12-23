@@ -17,6 +17,10 @@ tag=$REQUESTED
 (cd "$dist" && jq -r '.files[] | .sha256 + "  " + .name' nova-hen-manifest.json | sha256sum -c --quiet &&
     sha256sum -c --quiet nova-hen-ps4.elf.sha256 nova-hen-ps5.elf.sha256) ||
     fail "An ELF is not the one that was assembled. Nothing was published."
+for name in nova-hen-ps4.elf nova-hen-ps5.elf; do
+    [ "$(jq -r --arg name "$name" '.files[] | select(.name == $name) | .size' "$dist/nova-hen-manifest.json")" = \
+        "$(stat -c %s "$dist/$name")" ] || fail "The manifest gives $name another size. Nothing was published."
+done
 
 gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
     --title "NOVA Runtime ${tag#v} (versão de teste)" --notes-file "$dist/notes.md" \

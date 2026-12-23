@@ -57,7 +57,7 @@ CapabilityRegistry::Live live_capabilities(const BridgeDeps& d) {
         live["console.notify"] = [n = d.platform.notifier.get()] {
             return ProviderSupport{n->has_screen(), true,
                                    {"draft 1.2: not released, needs hardware test",
-                                    "plain toast \"NOVA (<client>): <text>\"; no delivery acknowledgement",
+                                    "plain toast \"NOVA (<client>): <text>\", without a client name that looks private; no delivery acknowledgement",
                                     "at most 3 notices per device and 6 per console in 60 s, one at a time",
                                     "a text that looks private (an address, an account, a path, a code) is refused"}};
         };

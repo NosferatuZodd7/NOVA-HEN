@@ -146,9 +146,9 @@ public:
     static std::string code_of(const json& resp) { return resp.value("status", "") == "error" ? resp["error"]["code"].get<std::string>() : "OK"; }
 
     // Pairs using the code the host notifier captured in `env`.
-    std::optional<Credentials> pair(Env& env, const std::string& kind, std::vector<std::string> scopes = {}) {
+    std::optional<Credentials> pair(Env& env, const std::string& kind, std::vector<std::string> scopes = {}, const std::string& name = "test-client") {
         const std::string nonce = nova::protocol::generate_nonce();
-        json b = call("auth.pair.begin", {{"client_name", "test-client"}, {"client_kind", kind},
+        json b = call("auth.pair.begin", {{"client_name", name}, {"client_kind", kind},
                                           {"requested_scopes", scopes}, {"client_nonce", nonce}});
         if (code_of(b) != "OK") return std::nullopt;
         std::string pid = b["result"]["pairing_id"];

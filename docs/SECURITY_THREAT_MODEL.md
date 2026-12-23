@@ -199,14 +199,20 @@ directory a default FTP server does not serve. Guidance: do not run an open FTP
   does not show makes approval fail closed. Turn it on only for the test or
   when that trade-off is accepted.
 - Draft 1.2 `console.notify` (`features.notify`, off by default): a client
-  with `NOTIFY_CONSOLE` can put short text on the TV. It is always prefixed
-  `NOVA (<client>):`, display-safe and at most 120 code points, so it cannot
-  pass for a system message or the pairing toast. It is data, never a format
+  with `NOTIFY_CONSOLE` can put short text on the TV. It always starts with
+  `NOVA (<client>):` or, without the name, `NOVA:`, is display-safe and at most
+  120 code points, so it does not start like a system message or the pairing
+  toast (`NOVA pairing code:`). It is data, never a format
   string. At most 3 notices per device and 6 for the console in 60 s, counted
   by the Bridge; reconnecting or pairing again does not reset that. A text
   that looks private (redaction v1 would change it, or six digits alone) is
-  refused; that is a floor, and the client name in the prefix is the one shown
-  at pairing, not checked. Neither errors nor the log repeat the text. The
+  refused; that is a floor (it knows no names of people or games). A client
+  name that does not pass the same check is left out, and the notice is shown.
+  Accepted: a client can so choose a name that hides which device sent the
+  notice (the log has its device id), and, as before, a name with `)` or `:`
+  can imitate the end of the prefix. Such characters are kept because ordinary
+  names have them ("Living room (TV)"), the user saw that name when pairing,
+  and the text after the prefix could say the same thing anyway. Neither errors nor the log repeat the text. The
   console's call runs on its own thread, one at a time, in a slot apart from
   the pairing toast's: a call that hangs costs one thread and further notices,
   nothing else.

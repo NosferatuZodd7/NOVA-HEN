@@ -580,8 +580,8 @@ nht::Env notify_env() {
 struct Notifying {
     TestClient c;
     nht::Credentials cred;
-    explicit Notifying(nht::Env& env) : c(env.bridge()) {
-        cred = c.pair(env, "tv", {"READ_SYSTEM", "NOTIFY_CONSOLE"}).value();
+    explicit Notifying(nht::Env& env, const std::string& name = "test-client") : c(env.bridge()) {
+        cred = c.pair(env, "tv", {"READ_SYSTEM", "NOTIFY_CONSOLE"}, name).value();
         c.login(cred);
     }
     json notify(const json& text) { return c.call("console.notify", {{"text", text}}); }
@@ -651,6 +651,18 @@ TEST(console_notify_refuses_private_text_and_never_repeats_it) {
     }
     CHECK(env.screen.empty());
     for (const char* ok : {"Transfer finished.", "Install finished.", "Test notice."}) CHECK_EQ(TestClient::code_of(d.notify(ok)), "OK");
+}
+
+// The name goes through the same check, but is left out instead of refusing the notice; the pairing toast keeps it.
+TEST(console_notify_leaves_out_a_client_name_that_looks_private) {
+    nht::Env env = notify_env();
+    REQUIRE(env.rt != nullptr);
+    for (const std::string name : {"PC 192.0.2.10", "app 123\n456", "   ", "Living room (TV)"}) {
+        Notifying d(env, name);
+        CHECK_EQ(TestClient::code_of(d.notify("Test notice.")), "OK");
+    }
+    CHECK(env.toasts.size() == 4);
+    CHECK(env.screen == (std::vector<std::string>{"NOVA: Test notice.", "NOVA: Test notice.", "NOVA: Test notice.", "NOVA (Living room (TV)): Test notice."}));
 }
 
 TEST(console_notify_counts_per_device_and_for_the_whole_console) {

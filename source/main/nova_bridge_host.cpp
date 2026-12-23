@@ -21,7 +21,8 @@ void usage() {
     std::puts(
         "usage: nova-bridge-host [--port N] [--data-dir DIR] [--lan] [--fixtures FILE]\n"
         "                        [--approve-elevated] [--session-ttl-ms N] [--files-dir DIR]\n"
-        "                        [--klog-port N] [--notify] [--screen-approval] [--verbose]\n"
+        "                        [--klog-port N] [--notify] [--screen-approval]\n"
+        "                        [--disk-space] [--verbose]\n"
         "  --port N            TCP port (default from config, 7710; 0 = ephemeral)\n"
         "  --data-dir DIR      NOVA data directory (default ./nova-data)\n"
         "  --lan               listen on the LAN address from config instead of 127.0.0.1\n"

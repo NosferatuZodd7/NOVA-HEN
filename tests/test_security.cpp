@@ -558,7 +558,7 @@ TEST(pairing_toast_on_the_host_without_a_toast_reports_unsupported) {
 }
 
 // Draft 1.2 console.notify (nova-sdk PROTOCOL.md §10.3): off unless config features.notify; then a prefixed, cleaned
-// text on the screen, at most 3 per device in 30 s, never logged. Host only; the console toast is build verified.
+// text on the screen, at most 3 per device and 6 per console in 60 s, never logged. Host only; the console toast is build verified.
 TEST(console_notify_is_off_by_default) {
     nht::Env env;
     REQUIRE(env.rt != nullptr);
@@ -570,41 +570,176 @@ TEST(console_notify_is_off_by_default) {
     CHECK(env.screen.empty());
 }
 
-TEST(console_notify_shows_clean_prefixed_text_and_is_rate_limited) {
+namespace {
+nht::Env notify_env() {
     Config::Features f;
     f.notify = true;
-    nht::Env env(nht::fixture_path(), -1, f);
+    return nht::Env(nht::fixture_path(), -1, f);
+}
+// A new connection paired with NOTIFY_CONSOLE and logged in.
+struct Notifying {
+    TestClient c;
+    nht::Credentials cred;
+    explicit Notifying(nht::Env& env, const std::string& name = "test-client") : c(env.bridge()) {
+        cred = c.pair(env, "tv", {"READ_SYSTEM", "NOTIFY_CONSOLE"}, name).value();
+        c.login(cred);
+    }
+    json notify(const json& text) { return c.call("console.notify", {{"text", text}}); }
+};
+}  // namespace
+
+TEST(console_notify_shows_clean_prefixed_text) {
+    nht::Env env = notify_env();
     REQUIRE(env.rt != nullptr);
     TestClient plain(env.bridge(), "192.0.2.50");
+    CHECK_EQ(TestClient::code_of(plain.call("console.notify", {{"text", "hi"}})), "UNAUTHENTICATED");
     auto no_scope = plain.pair(env, "desktop");
     REQUIRE(no_scope.has_value());
     REQUIRE(TestClient::code_of(plain.login(*no_scope)) == "OK");
     CHECK_EQ(TestClient::code_of(plain.call("console.notify", {{"text", "hi"}})), "PERMISSION_DENIED");
-    TestClient c(env.bridge());
-    auto cred = c.pair(env, "tv", {"READ_SYSTEM", "NOTIFY_CONSOLE"});
-    REQUIRE(cred.has_value());
-    CHECK(std::find(c.granted.begin(), c.granted.end(), "NOTIFY_CONSOLE") != c.granted.end());
-    REQUIRE(TestClient::code_of(c.login(*cred)) == "OK");
-    for (const json& bad : {json{{"text", ""}}, json{{"text", 5}}, json{{"text", std::string(121, 'x')}}, json{{"text", "\x07\n  "}}})
-        CHECK_EQ(TestClient::code_of(c.call("console.notify", bad)), "INVALID_REQUEST");
+    Notifying d(env);
+    CHECK(std::find(d.c.granted.begin(), d.c.granted.end(), "NOTIFY_CONSOLE") != d.c.granted.end());
+    CHECK_EQ(TestClient::code_of(d.c.call("console.notify")), "INVALID_REQUEST");
+    for (const json& bad : {json(""), json(5), json(nullptr), json({"a"}), json(std::string(121, 'x')), json("\x07\n  ")})
+        CHECK_EQ(TestClient::code_of(d.notify(bad)), "INVALID_REQUEST");
     CHECK(env.screen.empty());
-    CHECK_EQ(TestClient::code_of(c.call("console.notify", {{"text", " Transfer\n done\xe2\x80\xae "}})), "OK");
-    REQUIRE(env.screen.size() == 1);
+    CHECK_EQ(TestClient::code_of(d.notify(" Transfer\n done\xe2\x80\xae ")), "OK");
+    // Data, never a format string: shown as it is.
+    const std::string format = "%s%s%n %x %1$n %99999d {}";
+    CHECK_EQ(TestClient::code_of(d.notify(format)), "OK");
+    std::string longest;
+    for (int i = 0; i < 120; ++i) longest += "\xe2\x9c\x93";
+    CHECK_EQ(TestClient::code_of(d.notify(longest)), "OK");
+    REQUIRE(env.screen.size() == 3);
     CHECK_EQ(env.screen[0], "NOVA (test-client): Transfer done");
-    CHECK_EQ(TestClient::code_of(c.call("console.notify", {{"text", "two"}})), "OK");
-    CHECK_EQ(TestClient::code_of(c.call("console.notify", {{"text", "three"}})), "OK");
-    auto r = c.call("console.notify", {{"text", "four"}});
-    CHECK_EQ(TestClient::code_of(r), "RATE_LIMITED");
-    CHECK(r["error"]["details"]["retry_after_ms"].get<int>() > 0);
-    CHECK_EQ(env.screen.size(), 3u);
-    env.clock.advance(30'000);
-    CHECK_EQ(TestClient::code_of(c.call("console.notify", {{"text", "five"}})), "OK");
-    for (const auto& rec : env.rt->log().recent(0, 100000, LogLevel::Trace)) CHECK(rec.message.find("Transfer") == std::string::npos);
-    auto caps = c.call("system.getCapabilities");
+    CHECK_EQ(env.screen[1], "NOVA (test-client): " + format);
+    CHECK_EQ(env.screen[2], "NOVA (test-client): " + longest);
+    int lines = 0;
+    for (const auto& rec : env.rt->log().recent(0, 100000, LogLevel::Trace)) {
+        CHECK(rec.message.find("Transfer") == std::string::npos && rec.message.find('%') == std::string::npos);
+        lines += rec.component == "notify" && rec.message == "notice from " + d.cred.device_id + " (25 code points): request returned 0x00000000";
+    }
+    CHECK_EQ(lines, 1);
+    auto caps = d.c.call("system.getCapabilities");
     bool found = false;
     for (const auto& cap : caps["result"]["capabilities"])
         if (cap["id"] == "console.notify") found = cap["supported"] == true && cap["version"] == "1.2" && cap["granted"] == true;
     CHECK(found);
+}
+
+TEST(console_notify_refuses_private_text_and_never_repeats_it) {
+    nht::Env env = notify_env();
+    REQUIRE(env.rt != nullptr);
+    Notifying d(env);
+    for (const std::string text : {"sent by user@example", "from 00:00:5e:00:53:01", "Connected to 192.0.2.10", "Connected to 2001:db8::1",
+                                   "Saved to /data/a.pkg", "id 0011223344556677", "Disk AB12CD34EF", "Code 123456", "Code 123\n456"}) {
+        auto r = d.notify(text);
+        CHECK_EQ(TestClient::code_of(r), "INVALID_REQUEST");
+        for (const auto& rec : env.rt->log().recent(0, 100000, LogLevel::Trace)) CHECK(rec.message.find(text) == std::string::npos);
+        CHECK(r["error"].dump().find(text.substr(text.find(' ') + 1, 6)) == std::string::npos);
+    }
+    // Invalid UTF-8, raw or as a lone surrogate, is refused before the method sees it.
+    P::Request rq;
+    rq.id = "utf8";
+    rq.method = "console.notify";
+    rq.params = {{"text", "MARK"}};
+    for (const std::string bad : {"\xff", "\\ud800"}) {
+        std::string t = P::sign_request(rq, ++d.c.seq, d.c.key);
+        t.replace(t.find("MARK"), 4, bad);
+        d.c.send_raw(t, "");
+        CHECK_EQ(TestClient::code_of(d.c.last), "INVALID_REQUEST");
+    }
+    CHECK(env.screen.empty());
+    for (const char* ok : {"Transfer finished.", "Install finished.", "Test notice."}) CHECK_EQ(TestClient::code_of(d.notify(ok)), "OK");
+}
+
+// The name goes through the same check, but is left out instead of refusing the notice; the pairing toast keeps it.
+TEST(console_notify_leaves_out_a_client_name_that_looks_private) {
+    nht::Env env = notify_env();
+    REQUIRE(env.rt != nullptr);
+    for (const std::string name : {"PC 192.0.2.10", "app 123\n456", "   ", "Living room (TV)"}) {
+        Notifying d(env, name);
+        CHECK_EQ(TestClient::code_of(d.notify("Test notice.")), "OK");
+    }
+    CHECK(env.toasts.size() == 4);
+    CHECK(env.screen == (std::vector<std::string>{"NOVA: Test notice.", "NOVA: Test notice.", "NOVA: Test notice.", "NOVA (Living room (TV)): Test notice."}));
+}
+
+TEST(console_notify_counts_per_device_and_for_the_whole_console) {
+    nht::Env env = notify_env();
+    REQUIRE(env.rt != nullptr);
+    auto a = std::make_unique<Notifying>(env);
+    for (int i = 0; i < 3; ++i, env.clock.advance(1'000)) CHECK_EQ(TestClient::code_of(a->notify("a")), "OK");
+    for (int i = 0; i < 30; ++i) CHECK_EQ(TestClient::code_of(a->notify("a")), "RATE_LIMITED");  // refused ones do not move the window
+    CHECK_EQ(a->c.last["error"]["details"]["retry_after_ms"].get<int>(), 57'000);
+    {  // a reconnection keeps the device's count
+        TestClient again(env.bridge());
+        REQUIRE(TestClient::code_of(again.login(a->cred)) == "OK");
+        CHECK_EQ(TestClient::code_of(again.call("console.notify", {{"text", "a"}})), "RATE_LIMITED");
+    }
+    Notifying b(env);
+    for (int i = 0; i < 3; ++i) CHECK_EQ(TestClient::code_of(b.notify("b")), "OK");
+    CHECK_EQ(TestClient::code_of(b.notify("b")), "RATE_LIMITED");
+    CHECK_EQ(b.c.last["error"]["details"]["retry_after_ms"].get<int>(), 60'000);  // its own limit, later than the console's
+    // Revoked and paired again: a new device, the same console.
+    CHECK_EQ(TestClient::code_of(a->c.call("auth.devices.revoke", {{"device_id", a->cred.device_id}})), "OK");
+    a = std::make_unique<Notifying>(env);
+    CHECK_EQ(TestClient::code_of(a->notify("a")), "RATE_LIMITED");
+    CHECK_EQ(a->c.last["error"]["details"]["retry_after_ms"].get<int>(), 57'000);
+    CHECK_EQ(env.screen.size(), 6u);
+    env.clock.advance(56'999);
+    CHECK_EQ(TestClient::code_of(a->notify("a")), "RATE_LIMITED");
+    env.clock.advance(1);  // the first of the six leaves the window: one more, no burst
+    CHECK_EQ(TestClient::code_of(a->notify("a")), "OK");
+    CHECK_EQ(TestClient::code_of(a->notify("a")), "RATE_LIMITED");
+}
+
+TEST(console_notify_call_that_fails_or_hangs_leaves_the_bridge_alive) {
+    std::promise<void> release;
+    std::shared_future<void> gate = release.get_future().share();
+    std::atomic<bool> hang{false};
+    std::atomic<int> calls{0}, status{static_cast<int>(0x80020003u)};
+    nht::Env env = notify_env();
+    REQUIRE(env.rt != nullptr);
+    env.notice_call = [&](const std::string&) {
+        ++calls;
+        if (hang) gate.wait();
+        return status.load();
+    };
+    Notifying d(env);
+    for (int i = 0; i < 5; ++i) CHECK_EQ(TestClient::code_of(d.notify("a")), "BACKEND_ERROR");  // refused by the console: not counted
+    CHECK_EQ(calls.load(), 5);
+    status = 0;
+    hang = true;
+    CHECK_EQ(TestClient::code_of(d.notify("a")), "BACKEND_ERROR");  // after 2 s, still in the console's call
+    CHECK_EQ(TestClient::code_of(d.notify("a")), "RATE_LIMITED");   // one at a time: no second thread
+    CHECK_EQ(calls.load(), 6);
+    CHECK_EQ(TestClient::code_of(d.c.call("system.getStatus")), "OK");
+    TestClient other(env.bridge(), "192.0.2.51");  // and a new pairing still gets its toast
+    const auto toasts = env.toasts.size();
+    CHECK(other.pair(env, "tv").has_value());
+    CHECK_EQ(env.toasts.size(), toasts + 1);
+    release.set_value();
+    for (int i = 0; i < 500 && TestClient::code_of(d.notify("a")) != "OK"; ++i) {
+        env.clock.advance(200);  // the 20 requests/s limit
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    CHECK_EQ(TestClient::code_of(d.c.last), "OK");  // the slot came back
+}
+
+// On a console the notice and the pairing code use the same call through two slots: one stuck leaves the other free.
+TEST(a_stuck_notice_does_not_hold_back_the_pairing_toast) {
+    std::promise<void> release;
+    std::shared_future<void> gate = release.get_future().share();
+    PairingToast notice([gate](const std::string&) { return gate.wait(), 0; });
+    auto r = notice.show("n", std::chrono::milliseconds(20));
+    CHECK(r.code() == OutcomeCode::BackendError);
+    CHECK(notice.show("n").code() == OutcomeCode::Unavailable);
+    auto outcome = std::make_shared<std::promise<std::string>>();
+    PairingToast code([](const std::string&) { return 0; });
+    CHECK(code.post("t", [] { return true; }, [outcome](const std::string& o) { outcome->set_value(o); }));
+    CHECK_EQ(outcome->get_future().get(), "request returned 0x00000000");
+    release.set_value();
 }
 
 // Draft 1.2 approval by on-screen code (§10.4): with features.screen_approval a privileged request gets its code on

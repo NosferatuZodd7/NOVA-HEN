@@ -11,6 +11,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "nova_hen/bridge/auth.hpp"
@@ -129,7 +130,9 @@ private:
     mutable std::mutex notes_mu_;
     std::vector<Notification> notes_;
     std::uint64_t next_note_ = 1;
-    std::map<std::string, std::vector<std::int64_t>> notices_;  // device id -> console.notify times (mono ms), guarded by notes_mu_
+    // console.notify calls of the last minute, of every device (at most kMaxNoticesPerConsole): device id and time
+    // (mono ms). Not per session or pairing, so that neither a reconnection nor a new pairing resets it. Guarded by notes_mu_.
+    std::vector<std::pair<std::string, std::int64_t>> notices_;
     std::map<std::string, std::int64_t> probes_;                 // device id -> last discovery.probe (mono ms), guarded by notes_mu_
     std::atomic<bool> rng_ok_{false};
 };

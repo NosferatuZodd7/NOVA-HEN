@@ -9,6 +9,7 @@
 
 #include "nova_hen/common/fs.hpp"
 #include "nova_hen/core/clock.hpp"
+#include "nova_hen/platform/pairing_toast.hpp"
 
 using nlohmann::json;
 
@@ -382,7 +383,8 @@ private:
 class HostNotifier final : public INotifier {
 public:
     explicit HostNotifier(const HostOptions& o)
-        : show_(o.on_pairing_code), toast_(o.on_pairing_toast), approve_(o.approve_elevated), screen_(o.on_screen) {}
+        : show_(o.on_pairing_code), toast_(o.on_pairing_toast), approve_(o.approve_elevated), screen_(o.on_screen),
+          notice_(o.notice_call ? o.notice_call : [s = o.on_screen](const std::string& text) { return s(text), 0; }) {}
     Status show_pairing_code(const std::string& client, const std::string& code) override {
         if (!show_) return Status::unavailable("no pairing display configured");
         show_(client, code);
@@ -398,12 +400,7 @@ public:
         toast_(client, code, std::move(still_pending), std::move(report));
     }
     bool has_screen() const override { return static_cast<bool>(screen_); }
-    bool show_notice(const std::string& text, std::function<void(const std::string&)> report) override {
-        if (!screen_) return INotifier::show_notice(text, std::move(report));
-        screen_(text);
-        report("shown on the simulated screen");
-        return true;
-    }
+    Outcome<int> show_notice(const std::string& text) override { return screen_ ? notice_.show(text) : INotifier::show_notice(text); }
     bool show_code_on_screen(const std::string& client, const std::string& code, const std::vector<std::string>& scopes,
                              std::function<bool()> still_pending, std::function<void(const std::string&)> report) override {
         if (!screen_) return INotifier::show_code_on_screen(client, code, scopes, std::move(still_pending), std::move(report));
@@ -419,6 +416,7 @@ private:
     std::function<void(const std::string&, const std::string&, std::function<bool()>, std::function<void(const std::string&)>)> toast_;
     std::function<bool(const std::string&, const std::vector<std::string>&)> approve_;
     std::function<void(const std::string&)> screen_;
+    PairingToast notice_;  // as on a console
 };
 
 const SystemClock& system_clock() {

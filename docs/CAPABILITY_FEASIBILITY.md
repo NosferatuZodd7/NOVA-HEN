@@ -992,7 +992,7 @@ The ConsoleProvider contract asks for more than the documented part: it lists `l
 - **Done in v1.1, build verified only (needs hardware test before release).** Approved as a per-function exception (docs/COMPATIBILITY_MATRIX.md, "Per-function exceptions to the header rule"). After the Notifier has written the pairing code to stdout (still required, unchanged), it shows the same code as a plain toast, declared as in the hello_world sample. The call runs on a detached thread, never on the Bridge thread, at most one in flight, once per pairing, and only while that pairing is pending; a busy or failed call is dropped and stdout remains the only path. The code is never logged. The rich PS5 path is not used.
 - **PS4, one run (nexHEN v1.05, firmware 11.00; HARDWARE_TEST_PLAN.md A13).** The toast appeared on the home screen, the call returned 0, and it did not stay in the notification list. Two earlier rounds with the same call showed no toast; the cause is not known.
 - **Not done yet.** PS5; a toast during a game or with notifications silenced; a pairing left to expire.
-- **Draft 1.2, build verified only, off by default.** `console.notify` (§5.3, nova-sdk PROTOCOL.md §10.3) and approval by on-screen code (§5.4 (a) "at pairing", PROTOCOL.md §10.4) use this same call and its single toast slot, each behind its own `config.json` flag (`features.notify`, `features.screen_approval`). Per-operation confirmation (`jobs.confirm`) is not done.
+- **Draft 1.2, build verified only, off by default.** `console.notify` (§5.3, nova-sdk PROTOCOL.md §10.3) and approval by on-screen code (§5.4 (a) "at pairing", PROTOCOL.md §10.4) use this same call (a notice in a toast slot of its own, a code in the pairing toast's), each behind its own `config.json` flag (`features.notify`, `features.screen_approval`). Per-operation confirmation (`jobs.confirm`) is not done.
 - **Icons.** Icon fields are known only from providers, and they are optional.
 
 **Evidence.**
@@ -1275,7 +1275,7 @@ The only A item, notify, is also what makes such an approval possible. So it com
 - **Internal change (no method).** The Notifier also shows the pairing code as a toast. §4.2 already lets the provider use its "local output channel" (nova-sdk: docs/PROTOCOL.md:175-181), and clients still must not promise an on-screen code. The threat model already lists the pairing code's place as "console screen only, 120 s" (NOVA-HEN: docs/SECURITY_THREAT_MODEL.md:25). A code on the TV is also visible to anyone watching through Remote Play or a broadcast, so the loader output stays a channel and the toast is shown only while a pairing window is open.
 - **Safety.**
   - Text is prefixed with "NOVA" and the client name, stripped of control characters and length-capped.
-  - Toasts are rate-limited per device.
+  - Toasts are rate-limited per device and for the whole console.
   - Calls run off the Bridge thread through a bounded queue, because the call can block.
 - **Console confirmation.** None. A toast is not a confirmation: it returns no answer.
 - **Exit criteria.**

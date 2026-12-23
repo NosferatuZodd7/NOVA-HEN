@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Fire-and-forget on-screen toast for the pairing code (CAPABILITY_FEASIBILITY.md §4.8).
+// On-screen toasts: post() for the pairing code, fire and forget (CAPABILITY_FEASIBILITY.md §4.8), and show()
+// for a console.notify text, which waits a moment for the call's status.
 // The console call can block, so it never runs on the caller's (Bridge) thread: each post
 // starts a detached thread, and at most one is in flight. A busy or skipped toast is dropped;
 // the code has already gone to standard output. Every post reports one outcome line (the
@@ -8,12 +9,16 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <functional>
+#include <future>
 #include <memory>
 #include <string>
 #include <thread>
 #include <utility>
+
+#include "nova_hen/core/outcome.hpp"
 
 namespace nova::hen {
 
@@ -48,6 +53,28 @@ public:
             return false;
         }
         return true;
+    }
+
+    // Shows `text` and gives the console call's status. Unavailable: nothing was sent (one is still in flight, or
+    // no thread could start). BackendError: the call has not returned within `wait`; it may still show the text,
+    // and until it returns the next ones are Unavailable.
+    Outcome<int> show(std::string text, std::chrono::milliseconds wait = std::chrono::seconds(2)) {
+        auto status = std::make_shared<std::promise<int>>();
+        auto returned = status->get_future();
+        if (s_->busy.exchange(true)) return Outcome<int>::unavailable("a notice is still being shown");
+        try {
+            std::thread([s = s_, text = std::move(text), status] {
+                const int rc = s->send(text);
+                s->busy = false;
+                status->set_value(rc);
+            }).detach();
+        } catch (...) {
+            s_->busy = false;
+            return Outcome<int>::unavailable("no thread could start");
+        }
+        if (returned.wait_for(wait) != std::future_status::ready)
+            return Outcome<int>::backend_error("the console's notification call has not returned");
+        return Outcome<int>::ok(returned.get());
     }
 
 private:

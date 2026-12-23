@@ -45,7 +45,7 @@ runner's default compiler.
 
 NOVA-SDK's black-box conformance tool, against the simulated host Bridge
 (NOVA-SDK v1 freeze candidate 2 plus draft 1.2, `4480563`, the commit
-`NOVA_SDK_COMMIT` in `CMakeLists.txt` pinned then; now `bcdbf4b`):
+`NOVA_SDK_COMMIT` in `CMakeLists.txt` pinned then; now `574ff14`):
 
 ```sh
 python3 ../nova-sdk/conformance/run_with_bridge.py --conformance /path/to/nova-conformance \
@@ -152,6 +152,23 @@ and stays connected.
 
 Host tests: 12/12 with GCC. On PS4/PS5 the feature is off unless
 `features.disk_space` is true. Build verified only.
+
+### Draft 1.2 free disk space and stricter console notices together (NOVA-SDK `574ff14`)
+
+Conformance (`--limits --revoke-self`, `nova-bridge-host --port 0`), NOVA-SDK
+`574ff14`:
+
+| Host Bridge options | Result |
+|---|---|
+| built-in fixture | 84 passed, 0 failed, 9 skipped (both off by default) |
+| `--fixtures fixtures/host/default.json` | 97 passed, 0 failed, 7 skipped |
+| same, `--disk-space` | 98 passed, 0 failed, 7 skipped |
+| same, `--notify` | 102 passed, 0 failed, 6 skipped |
+| same, `--notify --disk-space` | 103 passed, 0 failed, 6 skipped |
+| same, `--notify --screen-approval --disk-space` | 105 passed, 0 failed, 4 skipped |
+
+Host tests: 12/12 with GCC. Both console payloads build with `-Werror`. Build
+verified only.
 
 ## Console payloads (cross-build only)
 

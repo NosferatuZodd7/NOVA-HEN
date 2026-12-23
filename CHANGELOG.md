@@ -5,21 +5,37 @@ protocol version.
 
 ## Unreleased
 
-- Draft 1.2 `storage.getSpace` (NOVA-SDK PROTOCOL.md §10.6; pin moved from `843ce4f` to `bcdbf4b`, which adds it):
-  free and total bytes of one disk, asked for by a name from a fixed list (`internal`, `external`, `usb0`..`usb7`);
-  NOVA alone maps a name to its place, and a path is refused. **Off** unless `config.json` sets `"features":
-  {"disk_space": true}`. Scope `READ_TELEMETRY`, a default, so a paired app needs no new pairing. The numbers come
-  from one `statfs()` call and count only when its `f_mntonname` is exactly the disk's place; otherwise, or with
-  no such folder (`ENOENT`), `external` and `usbN` are `available: false`, with no number. Any other failed call,
-  impossible or overflowing numbers, and an `internal` that is not at its place are `CAPABILITY_UNAVAILABLE`. Each
-  request is answered within about 2 s. At most one read per disk, on its own thread, and the answer is sent when it
-  comes: a drive that does not answer delays neither another disk, nor another request of the connection, nor the
-  shutdown. Host: fixture `disks`, `nova-bridge-host --disk-space`; CI's second conformance run has it on. New test program `disk_space`, and `sdk_client_disk_space`
-  in `integration_sdk`. HARDWARE_TEST_PLAN.md A19. **Build verified and host tests only**: never run on a console.
+- NOVA-SDK pin moved from `843ce4f` to `574ff14`: draft 1.2 `storage.getSpace` and the stricter `console.notify`, both
+  below.
+- Draft 1.2 `storage.getSpace` (NOVA-SDK PROTOCOL.md §10.6): free and total bytes of one disk, asked for by a name from
+  a fixed list (`internal`, `external`, `usb0`..`usb7`); NOVA alone maps a name to its place, and a path is refused.
+  **Off** unless `config.json` sets `"features": {"disk_space": true}`. Scope `READ_TELEMETRY`, a default, so a paired
+  app needs no new pairing. The numbers come from one `statfs()` call and count only when its `f_mntonname` is exactly
+  the disk's place; otherwise, or with no such folder (`ENOENT`), `external` and `usbN` are `available: false`, with no
+  number. Any other failed call, impossible or overflowing numbers, and an `internal` that is not at its place are
+  `CAPABILITY_UNAVAILABLE`. Each request is answered within about 2 s. At most one read per disk, on its own thread,
+  and the answer is sent when it comes: a drive that does not answer delays neither another disk, nor another request
+  of the connection, nor the shutdown. Host: fixture `disks`, `nova-bridge-host --disk-space`; CI's second conformance
+  run has it on. New test program `disk_space`, and `sdk_client_disk_space` in `integration_sdk`. HARDWARE_TEST_PLAN.md
+  A19. **Build verified and host tests only**: never run on a console.
 - Fixed on PS4 and PS5: the free space of NOVA's data directory and of the USB roots of `files.roots` multiplied the
   signed `f_bavail` as if it were unsigned, so a disk whose reserve is in use showed a huge number. All reads now share
   the calculation of `storage.getSpace`: 0 then, and no number where the system's numbers are impossible. Ordinary
   numbers are the same.
+- Draft 1.2 `console.notify` stricter (NOVA-SDK PROTOCOL.md §10.3): at most 3 notices per device and 6 for the whole
+  console in any 60 s (was 3 per device in 30 s), counted by the Bridge in a list of at most 6 entries that a
+  reconnection, a revocation or a new pairing does not reset. A text that looks private (redaction v1 would change it,
+  or it has six digits alone) is `INVALID_REQUEST`; neither the error nor the log repeats it. A client name that looks
+  private in the same way, or has nothing displayable, is left out of the toast (`NOVA: <text>`); the notice is not
+  refused for it, and the pairing toast is as before. The Bridge now waits at most 2 s for the console's call and
+  answers `BACKEND_ERROR` when the call returns an error or does not return, instead of `{}`; the notice has its own
+  toast slot on PS4 and PS5, so one that hangs no longer holds back the pairing toast. Still **off** unless
+  `features.notify`. New tests `console_notify_refuses_private_text_and_never_repeats_it`,
+  `console_notify_leaves_out_a_client_name_that_looks_private`,
+  `console_notify_counts_per_device_and_for_the_whole_console`,
+  `console_notify_call_that_fails_or_hangs_leaves_the_bridge_alive`,
+  `a_stuck_notice_does_not_hold_back_the_pairing_toast`. HARDWARE_TEST_PLAN.md A16. **Build verified and host tests
+  only**: never shown on a console.
 - Test builds for the apps to download: `tools/release/make-release.sh` also writes `nova-hen-manifest.json` (tag,
   version, this repository's commit, the NOVA-SDK commit and its protocol version, and each ELF's name, size and
   SHA-256), and `release.yml` publishes it with the other files. Release tags are now only `v<version>-dev.<N>`,

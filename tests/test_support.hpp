@@ -74,6 +74,7 @@ struct Env {
     std::vector<std::function<void(const std::string&)>> toast_reports;  // and its outcome callback
     bool approve = false;
     std::vector<std::string> screen;  // draft 1.2: lines shown on the simulated console screen
+    std::function<int(const std::string&)> notice_call;  // the simulated console call of a notice, when set
     std::string last_screen_code;     // the code of the last "... PAIRING CODE <6 digits>" screen line
     std::unique_ptr<nova::hen::Runtime> rt;
 
@@ -100,6 +101,7 @@ struct Env {
             screen.push_back(line);
             if (line.size() > 6 && line.find("PAIRING CODE ") == line.size() - 19) last_screen_code = line.substr(line.size() - 6);
         };
+        ho.notice_call = [this](const std::string& text) { return notice_call ? notice_call(text) : (screen.push_back(text), 0); };
         auto p = host::make_host_platform(ho);
         if (disks) p.value().disks = std::move(disks);
         RuntimeOptions ro;
@@ -164,9 +166,9 @@ public:
     static std::string code_of(const json& resp) { return resp.value("status", "") == "error" ? resp["error"]["code"].get<std::string>() : "OK"; }
 
     // Pairs using the code the host notifier captured in `env`.
-    std::optional<Credentials> pair(Env& env, const std::string& kind, std::vector<std::string> scopes = {}) {
+    std::optional<Credentials> pair(Env& env, const std::string& kind, std::vector<std::string> scopes = {}, const std::string& name = "test-client") {
         const std::string nonce = nova::protocol::generate_nonce();
-        json b = call("auth.pair.begin", {{"client_name", "test-client"}, {"client_kind", kind},
+        json b = call("auth.pair.begin", {{"client_name", name}, {"client_kind", kind},
                                           {"requested_scopes", scopes}, {"client_nonce", nonce}});
         if (code_of(b) != "OK") return std::nullopt;
         std::string pid = b["result"]["pairing_id"];

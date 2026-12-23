@@ -25,3 +25,8 @@ if(TARGET nova-watch AND Python3_Interpreter_FOUND)
   add_test(NAME watch_tool COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/test_watch_tool.py
                                    $<TARGET_FILE:nova-bridge-host> $<TARGET_FILE:nova-watch>)
 endif()
+
+# tools/release/make-release.sh with made-up ELFs, and the NOVA-SDK pin in the workflows. No console SDK needed.
+if(Python3_Interpreter_FOUND)
+  add_test(NAME release_files COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/test_release.py)
+endif()

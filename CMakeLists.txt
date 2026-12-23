@@ -8,7 +8,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(NOVA_HEN_PLATFORM "host" CACHE STRING "Platform backend: host | ps4 | ps5")
 set_property(CACHE NOVA_HEN_PLATFORM PROPERTY STRINGS host ps4 ps5)
 set(NOVA_SDK_DIR "${CMAKE_SOURCE_DIR}/../nova-sdk" CACHE PATH "nova-sdk checkout (provides nova::protocol)")
-# NOVA-SDK commit this tree is tested against; keep NOVA_SDK_REF in .github/workflows/ci.yml equal.
+# NOVA-SDK commit this tree is tested against; keep NOVA_SDK_REF in .github/workflows/ci.yml and release.yml
+# equal (the release_files test compares them).
 set(NOVA_SDK_COMMIT "843ce4fa2d45a0d4639321cefa14d184efc766b0")  # fetched when NOVA_SDK_DIR is absent
 option(NOVA_HEN_BUILD_TESTS "Build NOVA-HEN tests (host only)" ON)
 option(NOVA_HEN_SDK_CLIENT "Also build nova::client from nova-sdk for the integration test" ON)

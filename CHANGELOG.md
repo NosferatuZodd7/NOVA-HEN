@@ -8,9 +8,10 @@ protocol version.
 - Draft 1.2 `files.*`: a USB drive that stops answering no longer hangs anything (it held the connection that asked, the
   check for new drives, and with it the stop of NOVA). Every call on a drive now runs on that drive's own thread, one at
   most, by the mechanism of `storage.getSpace` (now `services/drive_reads.hpp`, shared by both): `files.list` and
-  `files.stat` are answered within about 2 s (`CAPABILITY_UNAVAILABLE`), the root is `available: false` until the drive
-  answers again, and another drive, `storage.getSpace`, another client and the stop of NOVA do not wait. A drive plugged
-  in while another one is stuck is announced at once. New test program `stuck_drive`: each call that can hang, two
+  `files.stat` are answered within about 2 s (`CAPABILITY_UNAVAILABLE`), and another drive, `storage.getSpace`, another
+  client and the stop of NOVA do not wait. The root becomes `available: false` when the check that runs every 5 s gets
+  no answer either (up to about 7 s later) and until a check is answered; before that each request waits its own 2 s. A
+  drive plugged in while another one is stuck is announced at once. New test program `stuck_drive`: each call that can hang, two
   drives, a drive that comes back, stopping meanwhile. Still **off** by default and turned on nowhere:
   `features.files` waits for the maintainer's review, then for HARDWARE_TEST_PLAN.md A14. **Build verified and host
   tests only**.

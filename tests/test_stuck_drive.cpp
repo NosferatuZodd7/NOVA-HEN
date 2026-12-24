@@ -15,6 +15,7 @@
 #include <thread>
 
 #include "nova_hen/common/fs.hpp"
+#include "nova_hen/services/drive_reads.hpp"
 #include "nova_hen/services/files.hpp"
 #include "nova_hen_test.hpp"
 #include "test_support.hpp"
@@ -118,10 +119,12 @@ namespace {
 
 struct Provider : IFilesProvider {
     std::vector<FileRoot> r;
+    mutable std::atomic<int> checks{0};  // of all roots
     ProviderSupport support() const override { return {true, true, {}}; }
     std::vector<FileRoot> roots() const override { return r; }
     std::vector<std::string> hidden() const override { return {}; }
     std::optional<std::uint64_t> free_bytes(const std::string& path) const override {
+        ++checks;
         gate("free_bytes", path);
         return 1000ull << 20;
     }
@@ -263,6 +266,44 @@ TEST(starting_and_stopping_with_a_stuck_drive) {
     d.provider.reset();
     CHECK_EQ(g_held.load(), 1);  // the service is gone, the call is not
     CHECK(release());
+}
+
+// Each check that a stuck drive held up would otherwise run at once afterwards, one after the other.
+TEST(missed_checks_are_not_made_up) {
+    Drives d;
+    d.provider->r.pop_back();
+    FilesService f(d.provider, d.d.path + "/nova", d.bus, 60s);
+    stick("free_bytes", d.a);
+    f.start(100);
+    CHECK(soon([] { return g_held == 1; }));
+    std::this_thread::sleep_for(2s);  // about 20 checks
+    const auto t0 = std::chrono::steady_clock::now();
+    const int before = d.provider->checks;
+    CHECK(release());
+    std::this_thread::sleep_for(500ms);
+    const int made = d.provider->checks - before;
+    CHECK(made >= 1 && made <= (std::chrono::steady_clock::now() - t0) / 100ms + 3);
+}
+
+TEST(expired_requests_are_dropped) {
+    static std::atomic<bool> answers{false};
+    static std::atomic<int> late{0};
+    const int threads = nht::threads_now();
+    DriveReads<int> reads(50ms);
+    const auto held = std::make_shared<int>(0);
+    const auto read = [held] { return Outcome<int>::ok(++late); };
+    (void)reads.begin("usb0", "stuck", [] {
+        while (!answers) std::this_thread::sleep_for(1ms);
+        return Outcome<int>::ok(0);
+    });
+    for (int i = 0; i < 20; ++i) (void)reads.begin("usb0", std::to_string(i), read);
+    std::this_thread::sleep_for(100ms);
+    (void)reads.begin("usb0", "one more", [] { return Outcome<int>::ok(++late); });
+    CHECK_EQ(held.use_count(), 2);  // `held` and `read`: the drive keeps none of the 20
+    std::this_thread::sleep_for(100ms);
+    answers = true;
+    CHECK(nht::threads_settle_at(threads));
+    CHECK_EQ(late.load(), 0);  // the one still kept is not read either
 }
 
 // The whole Bridge, with the real limit and two clients.

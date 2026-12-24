@@ -81,7 +81,9 @@ FilesService::Disk::Disk(std::shared_ptr<IFilesProvider> provider, std::string n
     for (auto& h : hide) {
         if (h.empty() || h[0] != '/') continue;
         hidden_.push_back(h);
-        std::string r = real_path(h);  // also its resolved form, when it exists (on the console's own disk)
+        // shortcut: read at start, on this thread, with no limit: these are on the console's own disk. Resolve them through
+        // DriveReads if one may ever be on a USB drive.
+        std::string r = real_path(h);  // also its resolved form, when it exists
         if (!r.empty() && r != h) hidden_.push_back(r);
     }
 }
@@ -173,7 +175,8 @@ void FilesService::start(std::int64_t poll_ms) {
         std::unique_lock<std::mutex> l(mu_);
         auto next = std::chrono::steady_clock::now() + std::chrono::milliseconds(poll_ms);
         while (!cv_.wait_until(l, next, [this] { return stopping_; })) {
-            next += std::chrono::milliseconds(poll_ms);  // from start to start: a stuck drive makes no check later
+            // From start to start, so a stuck drive makes no check later; checks missed meanwhile are not made up.
+            next = std::max(next + std::chrono::milliseconds(poll_ms), std::chrono::steady_clock::now());
             l.unlock();
             probe();
             l.lock();

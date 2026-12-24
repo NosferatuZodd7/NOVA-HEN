@@ -250,11 +250,13 @@ directory a default FTP server does not serve. Guidance: do not run an open FTP
   check is answered; before that each request to it waits its own 2 s. The check
   goes ahead of the requests that wait, so many requests do not make a drive that
   answers unavailable; only the read in progress delays it, so one read of over
-  2 s may. What is left: the stuck thread itself stays until the call returns, two for a drive that `storage.getSpace` is asked
-  about too; whether a console can end the NOVA process while a call is stuck in
+  2 s may. What is left: the stuck thread itself stays until the call returns,
+  two for a drive that `storage.getSpace` is asked about too; whether a console can end the NOVA process while a call is stuck in
   its kernel is not known (only a hardware test can tell); and a drive that is
   only slow looks like a stuck one, so a folder that takes over 2 s to list is
-  never listed. The folders that are never shown (NOVA's data directory, the
+  never listed; and a root is a port, not a drive, so a new drive put in the
+  port of the stuck one is refused too, until the stuck call returns or NOVA
+  starts again. The folders that are never shown (NOVA's data directory, the
   activators' folders) are resolved once at start, with no limit: they are on
   the console's own disk, but if one were a link to a stuck USB drive, NOVA
   would not start. Host tests only (`stuck_drive`). **`features.files` stays off

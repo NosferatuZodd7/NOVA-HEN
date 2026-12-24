@@ -50,6 +50,10 @@ public:
 
 private:
     Runtime(Platform p, RuntimeOptions o) : platform_(std::move(p)), opts_(std::move(o)) {}
+    struct Lock {
+        int fd = -1;
+        ~Lock();
+    } lock_;  // on the data directory; first, so that it is released last
     Platform platform_;
     RuntimeOptions opts_;
     const IClock* clock_ = nullptr;

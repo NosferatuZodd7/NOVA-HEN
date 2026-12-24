@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "nova_hen/runtime.hpp"
 
+#include <unistd.h>
+
 #include "nova_hen/common/compatibility.hpp"
 #include "nova_hen/common/fs.hpp"
 
@@ -41,6 +43,8 @@ Outcome<std::unique_ptr<Runtime>> Runtime::create(Platform platform, RuntimeOpti
     std::unique_ptr<Runtime> rt(new Runtime(std::move(platform), std::move(opts)));
     Runtime& r = *rt;
     const std::string dir = r.opts_.data_dir;
+    // Two copies can both listen (another port or address in the config) and would then overwrite each other's devices.json.
+    if (!lock_file(dir + "/.lock", r.lock_.fd)) return R::unavailable("NOVA is already running with this data directory; end it first");
     r.clock_ = r.opts_.clock ? r.opts_.clock : &default_clock();
 
     Logger::Options lo;
@@ -204,5 +208,9 @@ void Runtime::stop() {
 }
 
 Runtime::~Runtime() { stop(); }
+
+Runtime::Lock::~Lock() {
+    if (fd >= 0) ::close(fd);
+}
 
 }  // namespace nova::hen

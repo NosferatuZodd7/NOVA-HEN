@@ -145,6 +145,7 @@ Files NOVA writes, all under `/data/nova` (some appear only once used):
 | `config.json` | Settings; written with defaults on first start. `config.json.broken` only if it was ever unreadable |
 | `recovery/config.json.last-good` | Last config that loaded |
 | `.running` | Present while NOVA runs; left behind by an unclean end |
+| `.lock` | Empty; locked while NOVA runs, so that a second copy ends at once. It stays, and that means nothing |
 | `devices.json` | Paired devices **with their secrets**: never share it |
 | `logs/nova.log`, `nova.log.1` ... `.3` | Log, rotated at 1 MiB |
 | `jobs.json`, `diagnostics/report-*.json` | Jobs and diagnostic reports (the conformance run creates some) |
@@ -159,7 +160,7 @@ Files NOVA writes, all under `/data/nova` (some appear only once used):
   Otherwise reboot or power off the console: the payload is not installed and
   starts again only when sent again.
 - After an unclean end within the same boot of the console (kill without the
-  signals above, crash, a second copy while one runs) the next start logs
+  signals above, crash) the next start logs
   `previous run did not shut down cleanly: safe mode`, and `system.getHealth`
   reports `recovery` degraded. That is expected, not a failure. On the
   consoles it only skips plugin autoload, which is Unsupported there anyway,
@@ -284,7 +285,7 @@ not yet verified).
 | A18 | Discovery probe (draft 1.2, off by default; needs hardware test): set `"features": {"discovery": true}`, start NOVA, run section 4 once (the second pairing asks for `READ_DISCOVERY`), then set it back to `false`. Save the `discovery.probe` line of the conformance output only after reading it through. | The manifest has `discovery.probe` supported. `discovery.check_order`, `discovery.granted`, `discovery.probe` and (with `--limits`) `discovery.rate_limit` pass. The nine `sysctl.*` keys are `ok` or `missing` (each is evidence for this firmware); `firmware`, `temperature.*` and `title.*` are `missing` in this build. No value holds an address, a MAC, a serial number, an account or a path (only tags like `<mac>`). `nova.log` has one `probe for d-...` line with key statuses and no values. With the feature off: `discovery.check_order` passes with `CAPABILITY_UNSUPPORTED`. |
 | A19 | Free disk space (draft 1.2, off by default; needs hardware test): stop NOVA, set `"features": {"disk_space": true}` in `config.json` (N1–N3 way), start it, and run section 4 once: the `space.disks` line names the disks that are there. For the numbers use an app that shows them. (1) Write down the free space the app shows for each disk and what the console's Settings > Storage shows. (2) With a USB drive or an external disk plugged in, check it too; then remove it the safe way and check again. (3) Send a file of about 1 GB to `/data` over FTP, check again, delete it, check again. Then set `disk_space` back to `false`. | (1) Write both down. On a PS4, Settings > Storage does not count the files in `/data` (seen in section 10), so it may show more free space than the app: that is not a failure. (3) is what decides. On a PS5 it is not known: if the two differ by more than 10 %, the step stays open until the difference is explained. (2) The drive that was removed says "not available" or is no longer listed (OrbisLink gives an empty USB port no line), never 0 and never the internal disk's number; NOVA keeps answering. (3) The internal disk's free space falls by about 1 GB and comes back: this is the main proof. `space.needs_login`, `space.params` and `space.disks` pass. `internal` is never "not available"; if it fails, record the `disk_space` line of `nova.log` (it says where the system has it mounted). Stop if a number never moves, if a disk that is not there shows one, or if NOVA stops answering. With the feature off: `space.unsupported` passes. |
 | A20 | Two apps on one NOVA (draft 1.2; needs hardware test; about 5 minutes). (1) With terminal A open, pair the first app (A2). (2) Close terminal A and do not send NOVA again. (3) Pair the second app (OrbisLinkTV once it is wired to NOVA; until then `nova-watch --pair`, which has a name of its own) with the code on the TV. (4) Use both for a minute: status in each and, with A16's or A19's feature on, a notice and the free space. (5) Close one app, then pull the network of the other for ten seconds. (6) Mistype the code three times and start again once. (7) Repeat (3) with a game on. | (3) The TV shows a code with the second app's name, and it pairs. (4) Both work at the same time, each notice with its own app's name. (5) Closing one does nothing to the other; the one cut off comes back by itself without a code. (6) The new code shows at once. (7) Record whether the toast shows during a game: if not, the pairing expires unused, the answer says `screen` and nobody saw the code. Send NOVA again at the end: both apps log in without pairing. |
-| A10 | Port conflict: send the ELF a second time while NOVA runs. | The second copy prints `NOVA: bridge failed: cannot listen on <address>:7710: <reason>` and exits; the first keeps answering (A4). The second copy leaves the first copy's `.running` marker alone (host test `copy_that_cannot_bind_leaves_the_running_marker`); its own lines include the safe-mode line, because it found that marker. If another program holds 7710, set `"bridge": {"port": <1024-65535>}` in `config.json` and pass `--nova-port` to OrbisLink and the new port to `nova-conformance`. |
+| A10 | Second copy: send the ELF a second time while NOVA runs. Then change `bridge.lan_enabled` in `config.json`, send it a third time, and set it back. | Both times the new copy prints `NOVA: runtime failed: NOVA is already running with this data directory; end it first` and exits, without any log line of its own; the first keeps answering (A4), every app stays paired, and the files in `/data/nova` keep their dates except those the first one writes (host test `second_copy_on_the_same_data_leaves_everything_alone`). If the third copy starts, the console's file system has no locks: record it, end NOVA and pair again if an app lost its pairing. If another program holds 7710, NOVA prints `NOVA: bridge failed: cannot listen on <address>:7710: <reason>`: then set `"bridge": {"port": <1024-65535>}` in `config.json` and pass `--nova-port` to OrbisLink and the new port to `nova-conformance`. |
 
 ### 5.2 OrbisLinkTV
 
@@ -350,7 +351,7 @@ Date:               <YYYY-MM-DD>
 | A7 revoke | | |
 | A8 rest mode and wake | | |
 | A9 activator services beside NOVA | | |
-| A10 port conflict | | |
+| A10 second copy refused | | same settings / `lan_enabled` changed |
 | A11 pairing without the loader's connection, code on the TV only (draft 1.2) | | toast: home screen; log line |
 | A12 session expiry (optional) | | |
 | A14 files metadata (draft 1.2, `features.files`) | blocked | which usbN the port maps to |

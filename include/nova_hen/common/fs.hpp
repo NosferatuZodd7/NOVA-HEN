@@ -35,6 +35,9 @@ bool is_connected_socket(int fd);
 // Right after a write to such a socket: true if nobody can have read it, because the peer had closed the connection.
 // A peer that only finished sending looks the same until its system answers the write, so this waits up to 200 ms then.
 bool peer_closed_after_write(int fd);
+// Takes a lock on `path` (created if missing) for as long as the process lives or until `fd` is closed. False only when
+// someone else holds it; a file system without locks gives true and may leave `fd` at -1.
+bool lock_file(const std::string& path, int& fd);
 // True if `path` (after lexical normalization) is `root` or inside it.
 bool is_within(const std::string& root, const std::string& path);
 

@@ -136,6 +136,7 @@ recovery/*.last-good     last-known-good copies of NOVA config
 diagnostics/report-*.json
 updates/inbox|current|previous   update staging
 .running                 unclean-shutdown marker
+.lock                    locked while a NOVA uses this directory (one at a time)
 ```
 
 ## Result shapes

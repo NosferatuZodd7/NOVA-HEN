@@ -204,7 +204,8 @@ Not verified on hardware unless marked "PS4 run": seen in the PS4 run above,
 which is not Device verification.
 
 - Data directory `/data/nova` (PS4 run: created, with `config.json`,
-  `jobs.json`, `logs/`, `profiles/`, `recovery/` and `.running`). The NOVA Runtime does not read or write the
+  `jobs.json`, `logs/`, `profiles/`, `recovery/` and `.running`; `.lock` came
+  later and has not run on a console). The NOVA Runtime does not read or write the
   activator's or other payloads' files.
 - Port 7710, bound to `127.0.0.1` unless `bridge.lan_enabled` is `true` in
   `/data/nova/config.json` (PS4 run: both).

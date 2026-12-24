@@ -5,6 +5,12 @@ protocol version.
 
 ## Unreleased
 
+- Fixed: a second NOVA on the same data folder. With the same address and port it already ended by itself, but with
+  another port or address in `config.json` (for example after `lan_enabled` was changed without ending the first) both
+  could run, and each overwrote the other's `devices.json`, so an app lost its pairing. The runtime now holds a lock on
+  `.lock` in its data folder; a second copy prints `NOVA is already running with this data directory; end it first`
+  and exits before it reads or writes anything. A NOVA from before this change holds no lock. HARDWARE_TEST_PLAN.md
+  A10. **Build verified and host tests only**.
 - A second app can pair with a NOVA that is already running (draft 1.2, NOVA-SDK PROTOCOL.md §10.7). Once the payload
   loader's connection is closed, `auth.pair.begin` no longer answers `CAPABILITY_UNAVAILABLE`: the code is shown on the
   console's screen only, with the app's name, and the answer has `code_shown_on: "screen"`. With the connection open

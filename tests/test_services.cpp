@@ -9,6 +9,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <map>
 #include <thread>
 
 #include <nova/protocol/crypto.hpp>
@@ -185,7 +186,7 @@ TEST(runtime_restores_corrupt_config_from_last_good) {
         nht::Env env;
         REQUIRE(env.rt != nullptr);
         dir = env.dir.path;
-        env.rt->stop();
+        env.rt.reset();
         REQUIRE(write_file_atomic(dir + "/config.json", "{corrupt").is_ok());
         host::HostOptions ho;
         ho.data_dir = dir;
@@ -229,7 +230,8 @@ TEST(recovery_marker_of_an_older_version_still_means_unclean) {
     CHECK(!r.previous_run_ended_by_restart());
 }
 
-TEST(copy_that_cannot_bind_leaves_the_running_marker) {
+// Whatever its port or address, a second copy must not touch the first one's files.
+TEST(second_copy_on_the_same_data_leaves_everything_alone) {
     nht::TempDir d;
     auto start = [&](int port) -> std::unique_ptr<Runtime> {
         RuntimeOptions ro;
@@ -240,14 +242,35 @@ TEST(copy_that_cannot_bind_leaves_the_running_marker) {
     };
     auto first = start(0);
     REQUIRE(first && first->start_server().is_ok());
-    {
-        auto second = start(first->port());  // NOVA already runs: the port is taken
-        REQUIRE(second != nullptr);
-        CHECK(!second->start_server().is_ok());
-    }
-    CHECK(path_exists(d.path + "/.running"));  // the running copy's crash detection survives
-    first->stop();
+    auto files = [&] {
+        std::map<std::string, std::string> out;
+        for (const auto& e : fs::recursive_directory_iterator(d.path))
+            if (e.is_regular_file()) out[e.path().string()] = read_file(e.path().string()).value();
+        return out;
+    };
+    const auto before = files();
+    CHECK(before.count(d.path + "/.running") == 1);
+    CHECK(start(first->port()) == nullptr);
+    CHECK(start(0) == nullptr);
+    CHECK(files() == before);
+    first.reset();
     CHECK(!path_exists(d.path + "/.running"));
+    auto next = start(0);  // the lock went with the first
+    CHECK(next && next->start_server().is_ok());
+}
+
+TEST(port_taken_by_another_program_leaves_the_running_marker) {
+    nht::TempDir d, other;
+    auto start = [&](const std::string& dir, int port) {
+        RuntimeOptions ro;
+        ro.data_dir = dir;
+        ro.port = port;
+        return std::move(Runtime::create(host_platform(dir), ro).value());
+    };
+    auto holder = start(other.path, 0);
+    REQUIRE(holder->start_server().is_ok());
+    CHECK(!start(d.path, holder->port())->start_server().is_ok());
+    CHECK(path_exists(d.path + "/.running"));
 }
 
 // Self-heal: a broken listening socket is opened again on the same port, with system.getHealth "degraded"

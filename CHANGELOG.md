@@ -5,6 +5,9 @@ protocol version.
 
 ## Unreleased
 
+- New test program `two_apps`: two NOVA-SDK clients, a PC app and a TV app, on one `nova-bridge-host` at the same time.
+  One leaves or is cut off and the other goes on; NOVA starts again or is replaced by another build and both come back
+  without a code; forgetting one leaves the other; two pairings begun at the same moment. Host only.
 - Fixed: a second NOVA on the same data folder. With the same address and port it already ended by itself, but with
   another port or address in `config.json` (for example after `lan_enabled` was changed without ending the first) both
   could run, and each overwrote the other's `devices.json`, so an app lost its pairing. The runtime now holds a lock on

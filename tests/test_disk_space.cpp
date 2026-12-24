@@ -202,12 +202,14 @@ TEST(the_bridge_with_stuck_drives) {
         const int threads = nht::threads_now();
         CHECK_EQ(code(c.call_and_wait("storage.getSpace", {{"disk", "internal"}})), "OK");
         const json stuck = {{"disk", "usb3"}};
+        const auto asked = std::chrono::steady_clock::now();
         c.call("storage.getSpace", stuck);
         CHECK(c.response("r-5").is_null());
         for (int i = 0; i < 49; ++i) {
             if (i % 20 == 0) env.clock.advance(1000);  // the request rate limit
             c.call("storage.getSpace", stuck);
         }
+        CHECK(std::chrono::steady_clock::now() - asked < 20s);  // 100 s if each waited for the disk; a busy machine takes a few
         CHECK(nht::threads_settle_at(threads + 1));
         const auto t0 = std::chrono::steady_clock::now();  // of the last one asked: the 50 above may take seconds themselves
         c.call("storage.getSpace", {{"disk", "usb4"}});

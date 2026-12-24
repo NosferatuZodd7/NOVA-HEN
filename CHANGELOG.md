@@ -20,7 +20,8 @@ protocol version.
   `features.files` waits for the maintainer's review, then for HARDWARE_TEST_PLAN.md A14. **Build verified and host
   tests only**.
 - The health check of the data directory's free space has the same limit: about 2 s, then `degraded` (`free space
-  unknown: the disk does not answer`), and the stop of NOVA does not wait for the disk. **Host tests only**.
+  unknown: the disk does not answer`), and the stop of NOVA does not wait for that reading. It still waits for a data
+  disk that is stuck: NOVA reads and writes its own files there with no limit. **Host tests only**.
 - NOVA-SDK pin moved from `0872317` to `b5e6fd1`: what `jobs.cancel` answers and what `files.*` does when a drive
   does not answer (contract text and conformance; the protocol code is the same).
 - New test program `two_apps`: two NOVA-SDK clients, a PC app and a TV app, on one `nova-bridge-host` at the same time.

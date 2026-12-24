@@ -60,7 +60,8 @@ protocol version.
   and the answer is sent when it comes: a drive that does not answer delays neither another disk, nor another request
   of the connection, nor the shutdown. Host: fixture `disks`, `nova-bridge-host --disk-space`; CI's second conformance
   run has it on. New test program `disk_space`, and `sdk_client_disk_space` in `integration_sdk`. HARDWARE_TEST_PLAN.md
-  A19. **Build verified and host tests only**: never run on a console.
+  A19. Seen on one PS4 with `v0.1.0-dev.2`: the free space of the internal disk, a USB drive and an absent disk (A19,
+  partial). PS5: build verified only.
 - Fixed on PS4 and PS5: the free space of NOVA's data directory and of the USB roots of `files.roots` multiplied the
   signed `f_bavail` as if it were unsigned, so a disk whose reserve is in use showed a huge number. All reads now share
   the calculation of `storage.getSpace`: 0 then, and no number where the system's numbers are impossible. Ordinary
@@ -229,8 +230,8 @@ protocol version.
 - v1.1, PS4 and PS5: the pairing code is also shown as an on-screen toast
   (`sceKernelSendNotificationRequest`, declared as in the SDKs' hello_world
   sample; a per-function exception to the header rule, see
-  docs/COMPATIBILITY_MATRIX.md). **Needs hardware test before release**: build
-  and link verified only, never run on a console. Standard output is still
+  docs/COMPATIBILITY_MATRIX.md). Seen on the home screen of one PS4
+  (HARDWARE_TEST_PLAN.md A13); PS5: build verified only. Standard output is still
   required and unchanged; the toast is sent off the Bridge thread, once per
   pairing, only while that pairing is pending, with at most one call in flight;
   a failed or blocked call is dropped silently. The code is never logged. The
@@ -318,8 +319,9 @@ protocol version.
 - PS4 and PS5 payload builds (`nova-hen-ps4.elf`, `nova-hen-ps5.elf`) with the
   public ps4-payload-sdk v0.9 and ps5-payload-sdk v0.50 releases
   (`cmake/toolchains/ps4.cmake`, `ps5.cmake`); separate backends using only
-  SDK-declared libc/POSIX calls; everything else reports Unsupported. Build
-  verified only, never run on a console.
+  SDK-declared libc/POSIX calls; everything else reports Unsupported. The PS4
+  one has run on one console (HARDWARE_TEST_PLAN.md §10); PS5: build verified
+  only.
 - File helpers in plain POSIX instead of `std::filesystem` (the payload libc
   lacks symbols libc++'s filesystem needs).
 - CI: console cross-build job with pinned, checksummed SDK releases;

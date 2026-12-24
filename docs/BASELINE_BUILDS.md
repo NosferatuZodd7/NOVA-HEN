@@ -207,7 +207,8 @@ toolchain files turn tests off; there is nothing to run on the build host.
 | `nova-hen-ps4.elf` | compiles and links with `-Werror`, x86-64 PIE | about 2.4 MB | `libkernel_web.sprx`, `libSceLibcInternal.sprx`, `libSceNet.sprx` (libc, pthread and socket symbols only) |
 | `nova-hen-ps5.elf` | compiles and links with `-Werror`, x86-64 PIE | about 2.4 MB | same three libraries |
 
-Level: **Build verified**. Not loaded, not run, not tested on any console.
+Level: **Build verified**. The builds of this section were not run on any console; for the published test versions see
+the top of this page.
 
 ### Problems met and how they were handled
 

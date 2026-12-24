@@ -2,8 +2,9 @@
 
 Scope: the NOVA Bridge server and the NOVA services behind it, protocol v1.0.
 Verification level of everything below: implemented and covered by automated
-tests on the Linux host build with a simulated platform. Nothing has been
-verified on a console.
+tests on the Linux host build with a simulated platform. Partial runs on one PS4
+([HARDWARE_TEST_PLAN.md](HARDWARE_TEST_PLAN.md#10-runs-so-far)) do not verify the
+defences below; nothing has run on a PS5.
 
 ## What the NOVA Runtime is not
 
@@ -324,5 +325,6 @@ directory a default FTP server does not serve. Guidance: do not run an open FTP
   whatever clients ask, and its own requests get `CAPABILITY_UNAVAILABLE`
   after 2 s; it never holds a connection, another disk or the shutdown.
   Requests that wait count towards the 64 in flight per connection.
-- Nothing has been tested on a console; console-specific behaviour (file
-  permissions, socket limits, notification delivery) is unverified.
+- Console-specific behaviour (file permissions, socket limits, notification
+  delivery) is unverified: partial runs on one PS4 showed notices and the
+  pairing toast there, not their limits, and nothing has run on a PS5.

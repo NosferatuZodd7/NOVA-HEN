@@ -5,14 +5,18 @@ What each backend does, per capability. The capability manifest
 client sees exactly this at run time.
 
 Levels: **Tested** = automated tests passed on the host against the simulated
-platform; **Build verified** = compiles and links for the console, never run;
+platform; **Build verified** = compiles and links for the console; what was also
+seen on one PS4 is said in its row, and does not change the word;
 **Unsupported** = the backend reports `Unsupported` / `CAPABILITY_UNSUPPORTED`.
 No row is device verified.
 
 Hardware verification: partial runs on one PS4 (first with firmware 11.00 and nexHEN v1.05 build 63, its ELF loader on 9021;
 last with nexHEN v1.10 build 75; [HARDWARE_TEST_PLAN.md, section 10](HARDWARE_TEST_PLAN.md#10-runs-so-far)).
 Start-up, the log file, LAN binding, pairing, session events, free disk space and console notices were seen to
-work there. No row changes level until the plan's section 6 is met (it needs a
+work there; with the published test version `v0.1.0-dev.2`: loading from the PC app through the jailbreak's ELF loader,
+pairing, status, the free space of the internal disk, and a notice on the screen. Not seen yet: the notice
+`Install finished.`, the free space after a file is deleted, and the pairing code on the screen for a NOVA that already
+runs (new after `v0.1.0-dev.2`). No row changes level until the plan's section 6 is met (it needs a
 conformance run, not done yet). Nothing has run on a PS5. A row becomes Device
 verified for a console only through [HARDWARE_TEST_PLAN.md](HARDWARE_TEST_PLAN.md)
 and its filled-in results.
@@ -37,8 +41,8 @@ of every v1 Bridge). Status words:
 
 - **implemented (host-sim)**: implemented, automated tests and the NOVA-SDK
   conformance run pass against the simulated host platform;
-- **build-only**: the console payload compiles and links with this code; never run
-  on a console;
+- **build-only**: the console payload compiles and links with this code; not seen
+  on a console, unless the cell says so;
 - **not planned for v1**: no protocol v1 method exists, or no public SDK function
   to build it on.
 
@@ -46,11 +50,11 @@ of every v1 Bridge). Status words:
 |---|---|---|---|---|---|
 | Find the Bridge (port 7710, `/nova/v1`) | `events.hello` | implemented (host-sim) | build-only | build-only | `transport.*`, `hello.*` |
 | Console identity before pairing (`platform`, `bridge_version`, `protocol_version`) | `system.info` | implemented (host-sim) | build-only | build-only | `system.info_prelogin_reduced` |
-| Pairing with the 6-digit code | — (`auth.pair.begin`, `auth.pair.complete`) | implemented (host-sim) | build-only; code on the payload's stdout while that is the loader's connection, then also an on-screen toast; else on the screen only (draft 1.2 §10.7, **not tried on any console**) (toast on PS4: shown on the home screen in one run, not kept in the notification list; during a game not tested) | build-only; same as PS4 (toast not tested on PS5) | `pairing.*`, `limits.unknown_pairing_not_counted` |
+| Pairing with the 6-digit code | — (`auth.pair.begin`, `auth.pair.complete`) | implemented (host-sim) | build-only, seen to work on one PS4 (`v0.1.0-dev.2`); code on the payload's stdout while that is the loader's connection, then also an on-screen toast; else on the screen only (draft 1.2 §10.7, **not tried on any console**) (toast on PS4: shown on the home screen in one run, not kept in the notification list; during a game not tested) | build-only; same as PS4 (toast not tested on PS5) | `pairing.*`, `limits.unknown_pairing_not_counted` |
 | Login, per-message MAC | — (`auth.login`) | implemented (host-sim) | build-only | build-only | `login.*`, `mac.*`, `seq.*` |
 | Capability manifest | `system.capabilities` | implemented (host-sim) | build-only | build-only | `capabilities.*` |
 | Console identity after login (`firmware`, `provider`, `compatibility`) | `system.info` | implemented (host-sim) | build-only; `firmware` absent (Unsupported), target `unlisted` | build-only; same | `system.info_full` |
-| Status panel: uptime, connections, LAN | `system.status` | implemented (host-sim) | build-only | build-only | this repository's tests |
+| Status panel: uptime, connections, LAN | `system.status` | implemented (host-sim) | build-only, seen on one PS4 (`v0.1.0-dev.2`) | build-only | this repository's tests |
 | Health line | `system.health`, `diagnostics` | implemented (host-sim) | build-only | build-only | this repository's tests |
 | Live updates | `events`, `events.system.warning`, `events.device.connected`, `events.device.disconnected` | implemented (host-sim) | build-only | build-only | `events.*` |
 | Health changes | `events.system.health_changed`: reported unsupported, NOVA never sends it; apps poll `system.getHealth` (`system.health`, row above) | not implemented | not implemented | not implemented | this repository's tests |

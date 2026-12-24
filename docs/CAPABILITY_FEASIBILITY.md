@@ -1246,7 +1246,7 @@ The only A item, notify, is also what makes such an approval possible. So it com
 
 - **G1: protocol v1.0 frozen.** It is currently a freeze candidate (nova-sdk: CHANGELOG.md:17). Every addition below is a 1.x minor: new methods, optional fields, events, capabilities, scopes and error codes are all additive (nova-sdk: docs/PROTOCOL.md:383-384).
 - **G2: the API rule decided.** The maintainer either keeps "a function declared in a public SDK header" (NOVA-HEN: docs/COMPATIBILITY_MATRIX.md:103-104), or adopts this study's rule: header-declared or stub-exported; A when an SDK sample declares the prototype, B when only references do. With the current rule, only v1.2's files and klog parts and v1.5's save-container copies can go ahead.
-- **G3: baseline on hardware.** The existing v1 Bridge passes NOVA-HEN: docs/HARDWARE_TEST_PLAN.md on each console. Nothing has run on a console yet (NOVA-HEN: docs/COMPATIBILITY_MATRIX.md:12).
+- **G3: baseline on hardware.** The existing v1 Bridge passes NOVA-HEN: docs/HARDWARE_TEST_PLAN.md on each console. Partial runs on one PS4 so far, no conformance run, nothing on a PS5 (NOVA-HEN: docs/HARDWARE_TEST_PLAN.md section 10).
 
 ### 5.2 What every version needs
 

@@ -2,7 +2,11 @@
 
 What was built, with what, and what that proves. Verification levels as in
 `docs/ECOSYSTEM.md`: host builds reach **Automated tests passed**; console
-builds reach **Build verified** only. Nothing has run on a PS4 or PS5.
+builds reach **Build verified** only. The published test versions
+(`v0.1.0-dev.1`, `v0.1.0-dev.2` and later, [releases](releases/README.md)) are
+console builds made by `release.yml`; `v0.1.0-dev.2` was seen to work in part on
+one PS4 ([HARDWARE_TEST_PLAN.md](HARDWARE_TEST_PLAN.md#10-runs-so-far)).
+Nothing has run on a PS5.
 
 ## Host (Linux)
 

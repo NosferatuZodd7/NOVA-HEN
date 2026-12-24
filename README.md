@@ -6,8 +6,10 @@ The NOVA services payload: the console-side runtime of the NOVA ecosystem, for a
 homebrew state. This repository keeps its original slug, `NOVA-HEN`, because pins, URLs and CI depend on it; "HEN" in
 that name is legacy.
 
-> **Status:** unreleased. Built and tested on the host with a simulated platform; the PS4 and PS5 payloads are build
-> verified. One partial run on a PS4, none on a PS5: nothing is Device verified yet, as [Status](#status) says.
+> **Status:** test versions only, published as pre-releases: `v0.1.0-dev.1`, `v0.1.0-dev.2`, and any later one that is
+> on the [Releases](https://github.com/NosferatuZodd7/NOVA-HEN/releases) page. There is no stable version. Tested on the
+> host with a simulated platform; seen to work in part on one PS4, never run on a PS5: nothing is Device verified yet,
+> as [Status](#status) says.
 
 **NOVA ecosystem:** [OrbisLink](https://github.com/NosferatuZodd7/OrbisLink) (desktop app),
 [OrbisLink TV](https://github.com/NosferatuZodd7/OrbisLinkTV) (Android TV app),
@@ -32,13 +34,20 @@ How they fit together: [docs/ECOSYSTEM.md](docs/ECOSYSTEM.md).
 | NOVA-SDK conformance checks (pinned SDK commit, see `NOVA_SDK_COMMIT`) | 🧪 | 0 failed (host); counts in [`docs/BASELINE_BUILDS.md`](docs/BASELINE_BUILDS.md) |
 | Random source | 🧪 | Probed at start; without one, pairing and login are refused (fail closed) |
 | PS4 / PS5 payloads (`nova-hen-ps4.elf`, `nova-hen-ps5.elf`), separate backends | 🧪 | Build verified (cross-built with ps4/ps5-payload-sdk); games, plugins, telemetry and capture report Unsupported |
-| Hardware | 🚧 | PS4: partial runs on one console (nexHEN v1.05 and v1.10): start-up, log, LAN binding, pairing, events, free disk space and console notices seen to work; no conformance run yet, so nothing is Device verified ([`docs/HARDWARE_TEST_PLAN.md`](docs/HARDWARE_TEST_PLAN.md#10-runs-so-far)). PS5: **never run** |
+| Hardware | 🚧 | PS4: partial runs on one console, below; no conformance run yet, so nothing is Device verified. PS5: **never run** |
 
 Everything platform-side is **simulated** in the host build (`source/platform/host`, fixtures in `fixtures/host`).
 
 ### Hardware verification
 
-One partial run on a PS4, none on a PS5 (results in the plan's section 10). [`docs/HARDWARE_TEST_PLAN.md`](docs/HARDWARE_TEST_PLAN.md) is the
+Partial runs on one PS4, none on a PS5 ([results](docs/HARDWARE_TEST_PLAN.md#10-runs-so-far)).
+
+- Seen there with `v0.1.0-dev.2`: loaded from the PC app through the jailbreak's ELF loader, paired, its status, the
+  free space of the internal disk, and a notice on the screen.
+- Not seen yet: the notice `Install finished.`, the free space after a file is deleted, the pairing code on the screen
+  for a NOVA that already runs (new after `v0.1.0-dev.2`), and anything on a PS5.
+
+[`docs/HARDWARE_TEST_PLAN.md`](docs/HARDWARE_TEST_PLAN.md) is the
 step-by-step plan for a real console (loading, LAN binding, conformance from a PC, app checks, a results
 template); a capability becomes Device verified only from its filled-in results.
 
@@ -51,8 +60,8 @@ kept separate behind one platform interface. It runs beside the activator's own 
 not instead of them.
 
 What the apps get from it in v1: the console's status and health, live events, the progress of NOVA's own jobs and
-NOVA's own (redacted) log, over an authenticated, paired connection (built and tested on the host; one partial PS4 run,
-not yet Device verified). Installing packages, files, saves, the kernel log, rest mode and on-screen notices are **not** in v1: for
+NOVA's own (redacted) log, over an authenticated, paired connection (built and tested on the host; seen in part on one
+PS4, not yet Device verified). Installing packages, files, saves, the kernel log, rest mode and on-screen notices are **not** in v1: for
 those the apps keep using the activator's own services (installer, FTP, klog) and Remote Play
 ([`docs/COMPATIBILITY_MATRIX.md`](docs/COMPATIBILITY_MATRIX.md)).
 [OrbisLink](https://github.com/NosferatuZodd7/OrbisLink) (desktop) talks to it through its NOVA console provider, and
@@ -79,7 +88,7 @@ It binds `127.0.0.1` unless `--lan` is given. Protocol v1 has no TLS: on a LAN, 
 The pairing code is printed on stdout, or with `--output-closed` on the simulated screen.
 
 On a console: load `nova-hen-ps4.elf` or `nova-hen-ps5.elf` with the activator's payload loader (the file names keep
-the legacy `nova-hen-` prefix); one partial run on a PS4 so far, none on a PS5. It keeps its data in `/data/nova`, listens on port 7710 on
+the legacy `nova-hen-` prefix); done on one PS4 so far, never on a PS5. It keeps its data in `/data/nova`, listens on port 7710 on
 `127.0.0.1` unless `bridge.lan_enabled` is set in `/data/nova/config.json`, prints the pairing code on its
 standard output only while that is the loader's connection (otherwise on the TV only, so that a second app can pair
 with a NOVA that already runs; not tried on a console), then also shows it as

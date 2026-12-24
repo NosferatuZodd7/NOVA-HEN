@@ -15,6 +15,9 @@ otherwise the run stops with the reason:
 
 Nobody pushes a tag. GitHub makes it with the release, after the approval, on the commit that was built.
 
+Published: `v0.1.0-dev.1` and `v0.1.0-dev.2`. A later one is published only if it is on the repository's **Releases**
+page; until its approval a version named in these documents may exist only as a commit.
+
 The ELFs announce that version, without the `v`, as `bridge_release` (NOVA-SDK PROTOCOL.md §4.3; first in
 `v0.1.0-dev.3`: `v0.1.0-dev.1` and `v0.1.0-dev.2` do not send it). `bridge_version` stays `<version>`, which the
 published apps compare with the manifest. Any other build, a dry run included, announces `<version>-local`. CMake takes

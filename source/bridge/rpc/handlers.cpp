@@ -282,7 +282,9 @@ void register_handlers(Bridge& b) {
             case CancelResult::AlreadyFinished: throw RpcError(ErrorCode::Conflict, "job already finished");
             default: break;
         }
-        return job_to_json(*d.jobs.get(id));
+        j = d.jobs.get(id);  // a new job may have pushed this one out of the history meanwhile
+        if (!j) throw RpcError(ErrorCode::NotFound, "no such job");
+        return job_to_json(*j);
     });
 }
 

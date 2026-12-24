@@ -504,6 +504,34 @@ TEST(cancelling_a_job_that_runs_answers_running_and_ends_cancelled) {
     CHECK(c.events("job.completed").empty());
 }
 
+// Appendix B: a full history drops its oldest finished job for a new one, here the job just cancelled.
+TEST(cancelling_a_job_that_leaves_the_history_at_once_is_not_found) {
+    nht::Env env;
+    REQUIRE(env.rt != nullptr);
+    std::atomic<bool> go{false};
+    env.rt->diagnostics().add_report_section("slow", [&] {
+        while (!go) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return json();
+    });
+    TestClient c(env.bridge());
+    auto cred = c.pair(env, "desktop", {"READ_SYSTEM", "READ_DIAGNOSTICS", "MANAGE_JOBS"});
+    REQUIRE(cred.has_value() && TestClient::code_of(c.login(*cred)) == "OK");
+    std::string id;
+    for (std::size_t i = 0; i < kMaxJobs; ++i) {
+        auto j = env.rt->jobs().submit("diagnostics.report", json::object());
+        REQUIRE(j.is_ok());
+        id = j.value().job_id;
+    }
+    bool pushed_out = false;
+    const auto sub = env.rt->bus().subscribe("job.cancelled", [&](const BusEvent&) {
+        if (!pushed_out) pushed_out = env.rt->jobs().submit("diagnostics.report", json::object()).is_ok();
+    });
+    CHECK_EQ(TestClient::code_of(c.call("jobs.cancel", {{"job_id", id}})), "NOT_FOUND");
+    CHECK(pushed_out);
+    env.rt->bus().unsubscribe(sub);
+    go = true;
+}
+
 TEST(appendix_b_result_shapes) {
     nht::Env env;
     env.approve = true;

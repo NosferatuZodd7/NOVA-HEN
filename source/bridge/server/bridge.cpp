@@ -17,6 +17,12 @@ namespace P = nova::protocol;
 namespace nova::hen::bridge {
 
 namespace {
+// One whole string in the ELF, where tools/release/make-release.sh looks for it.
+const char kReleaseMark[] = "bridge_release=" NOVA_HEN_ANNOUNCED;
+}  // namespace
+const char* const kBridgeRelease = kReleaseMark + sizeof("bridge_release=") - 1;
+
+namespace {
 const char* kNoRng = "secure random source unavailable: pairing and login are disabled until the NOVA Runtime restarts with one";
 bool rng_works() {
     unsigned char b[32];
@@ -218,6 +224,7 @@ std::uint64_t Bridge::open(std::shared_ptr<IConnection> conn) {
         P::Event hello = broker_.make(BusEvent{"hello",
                                                {{"server_nonce", s->server_nonce},
                                                 {"bridge_version", kBridgeVersion},
+                                                {"bridge_release", kBridgeRelease},
                                                 {"protocol_versions", {std::string(P::kProtocolVersion)}},
                                                 {"provider", hen ? hen.value().id : "unknown"}}});
         s->conn->send_text(P::encode(hello));

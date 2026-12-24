@@ -6,6 +6,7 @@ foreach(t ${NOVA_HEN_TESTS})
   nova_hen_warnings(test_${t})
   add_test(NAME ${t} COMMAND test_${t})
 endforeach()
+target_compile_definitions(test_bridge PRIVATE NOVA_HEN_ANNOUNCED="${NOVA_HEN_ANNOUNCED}")
 
 # Real nova::client <-> real Bridge over loopback TCP. Skipped (with a clear
 # message) when nova-sdk does not provide the client target.
@@ -29,5 +30,7 @@ endif()
 # tools/release/ with made-up ELFs and answers from GitHub, and the workflows' order, permissions and NOVA-SDK pin. Needs
 # bash and jq, no console SDK.
 if(Python3_Interpreter_FOUND)
-  add_test(NAME release_files COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/test_release.py)
+  add_test(NAME release_files COMMAND ${CMAKE_COMMAND} -E env NOVA_BRIDGE_HOST=$<TARGET_FILE:nova-bridge-host>
+                                      CMAKE_COMMAND=${CMAKE_COMMAND} NOVA_HEN_ANNOUNCED=${NOVA_HEN_ANNOUNCED}
+                                      ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/test_release.py)
 endif()

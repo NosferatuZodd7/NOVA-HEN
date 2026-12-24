@@ -5,6 +5,11 @@ on:
     branches: ["**"] # not tags: release.yml makes them, after calling this
   pull_request:
   workflow_call:
+    inputs:
+      release:
+        description: "The release the console ELFs announce, e.g. v0.1.0-dev.1. Empty: a build that is not a release."
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -13,7 +18,7 @@ permissions:
 # for it (NOVA_SDK_DIR defaults to ../nova-sdk).
 # Same commit as NOVA_SDK_COMMIT in CMakeLists.txt.
 env:
-  NOVA_SDK_REF: 574ff14d49254c67fde6054442564c562475a676
+  NOVA_SDK_REF: 9e601fe4eefd893da0f0964e87924345e74e19b5
 
 jobs:
   host:
@@ -117,8 +122,11 @@ jobs:
           echo "${{ matrix.target.sha256 }}  sdk.zip" | sha256sum -c -
           unzip -q sdk.zip -d "$RUNNER_TEMP"
       - name: Configure
+        env:
+          RELEASE: ${{ inputs.release }}
         run: >
           cmake -S NOVA-HEN -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DNOVA_HEN_WERROR=ON
+          "-DNOVA_HEN_RELEASE=${RELEASE#v}"
           -DNOVA_SDK_DIR="$PWD/nova-sdk"
           -DCMAKE_TOOLCHAIN_FILE="$PWD/NOVA-HEN/cmake/toolchains/${{ matrix.target.name }}.cmake"
           -D${{ matrix.target.var }}="$RUNNER_TEMP/${{ matrix.target.name }}-payload-sdk"

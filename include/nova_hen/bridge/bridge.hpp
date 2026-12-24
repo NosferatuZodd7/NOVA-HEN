@@ -33,7 +33,8 @@
 
 namespace nova::hen::bridge {
 
-inline constexpr const char* kBridgeVersion = "0.1.0";
+inline constexpr const char* kBridgeVersion = NOVA_HEN_VERSION;  // published apps compare it with the manifest's
+extern const char* const kBridgeRelease;  // "0.1.0-dev.3" or "0.1.0-local" (cmake/release.cmake); only informs
 inline constexpr std::int64_t kPreLoginIdleMs = 30'000;  // PROTOCOL.md 1: pre-login idle timeout
 
 // PROTOCOL.md 7: a job's `result` is shown only to sessions holding the scope of the method that started it.

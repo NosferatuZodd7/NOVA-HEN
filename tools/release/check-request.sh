@@ -17,7 +17,7 @@ version=$(sed -nE 's/^project\(nova-hen VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p'
 
 publish=false tag="v$version-dry-run"
 if [ -n "$REQUESTED" ]; then
-    [[ $REQUESTED =~ ^v${version//./\\.}-dev\.[1-9][0-9]*$ ]] || fail "The version asked for is not v$version-dev.<N>."
+    [[ $REQUESTED =~ ^v${version//./\\.}-dev\.[1-9][0-9]{0,8}$ ]] || fail "The version asked for is not v$version-dev.<N>."
     [ "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH" ] || fail "Only the default branch ($DEFAULT_BRANCH) is published."
     [ "$NOVA_PUBLISH_RELEASES" = true ] || fail "The repository variable NOVA_PUBLISH_RELEASES is not true."
     publish=true tag=$REQUESTED

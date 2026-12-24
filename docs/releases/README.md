@@ -15,6 +15,13 @@ otherwise the run stops with the reason:
 
 Nobody pushes a tag. GitHub makes it with the release, after the approval, on the commit that was built.
 
+The ELFs announce that version, without the `v`, as `bridge_release` (NOVA-SDK PROTOCOL.md §4.3; first in
+`v0.1.0-dev.3`: `v0.1.0-dev.1` and `v0.1.0-dev.2` do not send it). `bridge_version` stays `<version>`, which the
+published apps compare with the manifest. Any other build, a dry run included, announces `<version>-local`. CMake takes
+the number (`NOVA_HEN_RELEASE`) only when `GITHUB_WORKFLOW_REF` is this workflow, and `make-release.sh` refuses an ELF
+that announces anything but the tag. This guards against mistakes, not against someone who edits the source: only the
+SHA-256 of a release's files says that a file is that release.
+
 Files: `nova-hen-ps4.elf`, `nova-hen-ps5.elf`, their `.sha256`, `nova-hen-manifest.json` (tag, version, commits,
 NOVA-SDK protocol version, and each ELF's size and SHA-256, for apps to read) and the licences.
 

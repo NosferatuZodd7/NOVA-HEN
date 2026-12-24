@@ -60,6 +60,7 @@ void register_handlers(Bridge& b) {
     // ---- system
     rpc.add("system.getInfo", [&d](RpcContext& ctx, const Params&) {
         json out = {{"bridge_version", kBridgeVersion},
+                    {"bridge_release", kBridgeRelease},
                     {"protocol_version", std::string(P::kProtocolVersion)},
                     {"platform", d.platform.info->platform_id()}};
         if (!ctx.authenticated) return out;  // reduced pre-login answer

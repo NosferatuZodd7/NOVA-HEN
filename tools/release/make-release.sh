@@ -7,6 +7,7 @@
 #   ELF_DIR       holds nova-hen-ps4.elf, nova-hen-ps5.elf and their .sha256 (the CI artifacts)
 #   NOVA_SDK_DIR  NOVA-SDK checkout at the pinned commit (its LICENSE and nlohmann's licence ship with the ELFs; its
 #                 protocol version goes in the manifest)
+# Each ELF must announce that very version (a dry run's: <project version>-local), as cmake/release.cmake puts it in.
 # Env: GITHUB_REPOSITORY (default NosferatuZodd7/NOVA-HEN), GITHUB_SHA (default: git HEAD of this repository).
 # The per-release hardware results come from docs/releases/TAG.md; without it the notes say "not tested on hardware".
 set -euo pipefail
@@ -20,8 +21,10 @@ fail() { echo "make-release: $*" >&2; exit 1; }
 
 version=$(sed -nE 's/^project\(nova-hen VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' "$root/CMakeLists.txt")
 [ -n "$version" ] || fail "no project version in CMakeLists.txt"
-[[ $tag =~ ^v${version//./\\.}-dev\.[1-9][0-9]*$ ]] || [ "$tag" = "v$version-dry-run" ] ||
+[[ $tag =~ ^v${version//./\\.}-dev\.[1-9][0-9]{0,8}$ ]] || [ "$tag" = "v$version-dry-run" ] ||
     fail "tag $tag is not v$version-dev.<N>"
+release=${tag#v}
+[ "$tag" != "v$version-dry-run" ] || release=$version-local
 # The checkout's HEAD: the manifest and the source link must name what was built.
 [ "$(git -C "$root" rev-parse HEAD)" = "$sha" ] || fail "$root is not at GITHUB_SHA $sha"
 
@@ -37,6 +40,9 @@ for c in ps4 ps5; do
     [ -f "$elfs/$elf" ] && [ -f "$elfs/$elf.sha256" ] || fail "$elfs lacks $elf or $elf.sha256"
     [ "$(cat "$elfs/$elf.sha256")" = "$(cd "$elfs" && sha256sum "$elf")" ] || fail "$elf does not match its .sha256"
     [ "$(head -c4 "$elfs/$elf" | od -An -tx1 | tr -d ' \n')" = 7f454c46 ] || fail "$elf is not an ELF file"
+    # The whole string, up to its NUL: 0.1.0-dev.1 is also how 0.1.0-dev.12 starts.
+    announced=$(LC_ALL=C tr '\0' '\n' < "$elfs/$elf" | LC_ALL=C grep -ao 'bridge_release=.*' | sort -u) || true
+    [ "$announced" = "bridge_release=$release" ] || fail "$elf does not announce $release (found: ${announced:-nothing})"
     cp "$elfs/$elf" "$elfs/$elf.sha256" "$out/"
 done
 

@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """tools/release/ with made-up ELF files, in a temporary copy of the repository's release inputs and a made-up NOVA-SDK
 checkout: the manifest of a good run matches the files, and bad inputs are refused; with a made-up `gh`, only what the
-owner allows is published, whole, and tagged at the commit that was built. Also: the workflows name the NOVA-SDK commit
-CMakeLists.txt pins, and release.yml is only started by hand.
+owner allows is published, whole, and tagged at the commit that was built. Also: only a build of release.yml announces a
+release, the workflows name the NOVA-SDK commit CMakeLists.txt pins, and release.yml is only started by hand.
 """
 import hashlib
 import json
@@ -37,6 +37,11 @@ def commit(repo, files):
     return git(repo, "rev-parse", "HEAD")
 
 
+def mark(release):
+    """What an ELF that announces `release` holds (source/bridge/server/bridge.cpp)."""
+    return b"\x01bridge_release=" + release.encode() + b"\0"
+
+
 class MakeRelease(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -51,7 +56,7 @@ class MakeRelease(unittest.TestCase):
                        (REPO / "CMakeLists.txt").read_text())
         self.commit = commit(self.root, {"CMakeLists.txt": cmake, "LICENSE": "l\n", "THIRD_PARTY_NOTICES.md": "n\n"})
         self.elfs.mkdir()
-        self.data = {"ps4": b"\x7fELF" + b"4" * 100, "ps5": b"\x7fELF" + b"5" * 250}
+        self.data = {"ps4": b"\x7fELF" + b"4" * 100 + mark(TAG[1:]), "ps5": b"\x7fELF" + b"5" * 250 + mark(TAG[1:])}
         for c, data in self.data.items():
             self.write_elf(c, data)
 
@@ -86,10 +91,25 @@ class MakeRelease(unittest.TestCase):
 
     def test_tags(self):
         for tag in (f"v{VERSION}", f"v{VERSION}-test.1", f"v{VERSION}-dev.0", f"v{VERSION}-dev.1x", f"{VERSION}-dev.1",
+                    f"v{VERSION}-dev.1234567890",
                     "v99.0.0-dev.1"):
             with self.subTest(tag):
                 self.refused("is not v", tag=tag)
+        for c in self.data:
+            self.write_elf(c, b"\x7fELF" + mark(f"{VERSION}-local"))
         self.assertEqual(self.run_script(f"v{VERSION}-dry-run").returncode, 0)
+
+    def test_elf_announces_another_release(self):
+        good = self.data["ps5"]
+        for bad in (b"", mark(TAG[1:] + "2"), mark(f"{VERSION}-dev.2"), mark(VERSION), mark(f"{VERSION}-local"),
+                    mark(TAG), mark(TAG[1:]) + mark(f"{VERSION}-dev.2"), TAG[1:].encode() + b"\0"):
+            with self.subTest(bad):
+                self.write_elf("ps5", b"\x7fELF" + bad)
+                self.refused(f"nova-hen-ps5.elf does not announce {TAG[1:]} ")
+        self.write_elf("ps5", good)
+        self.refused(f"does not announce {VERSION}-local ", tag=f"v{VERSION}-dry-run")
+        self.refused(f"does not announce {TAG[1:]}2 ", tag=f"{TAG}2")
+        self.assertEqual(self.run_script().returncode, 0)
 
     def test_wrong_commits(self):
         self.refused("is not at GITHUB_SHA", GITHUB_SHA="0" * 40)
@@ -168,7 +188,7 @@ json.dump(state, open(os.environ["STATE"], "w"))
     # What stops a request, before the build and after the approval alike.
     REFUSALS = [
         ("is not v", {"REQUESTED": f"v{VERSION}"}), ("is not v", {"REQUESTED": f"v{VERSION}-dev.0"}),
-        ("is not v", {"REQUESTED": f"v{VERSION}-dry-run"}), ("is not v", {"REQUESTED": "v99.0.0-dev.1"}),
+        ("is not v", {"REQUESTED": f"v{VERSION}-dry-run"}), ("is not v", {"REQUESTED": "v99.0.0-dev.1"}), ("is not v", {"REQUESTED": f"v{VERSION}-dev.1234567890"}),
         ("is not v", {"REQUESTED": f"{TAG}\npublish=true"}), ("is not v", {"REQUESTED": " "}),
         ("Only the default branch", {"GITHUB_REF": "refs/heads/other"}),
         ("Only the default branch", {"GITHUB_REF": "refs/tags/main"}),
@@ -251,6 +271,56 @@ json.dump(state, open(os.environ["STATE"], "w"))
             self.assertNotEqual(r.returncode, 0)
             self.assertIn("An ELF is not the one", r.stdout)
             self.assertEqual(created, [])
+
+
+class Announced(unittest.TestCase):
+    RELEASE_YML = "NosferatuZodd7/NOVA-HEN/.github/workflows/release.yml@refs/heads/main"
+
+    def configure(self, release, workflow):
+        r = subprocess.run([os.environ.get("CMAKE_COMMAND", "cmake"), f"-DPROJECT_VERSION={VERSION}",
+                            f"-DNOVA_HEN_RELEASE={release}", "-P", str(REPO / "cmake/release.cmake")],
+                           env={"PATH": os.environ["PATH"], "GITHUB_WORKFLOW_REF": workflow}, capture_output=True, text=True)
+        return r.returncode, re.findall(r"bridge_release: (\S+)", r.stdout), " ".join(r.stderr.split())
+
+    def test_only_the_release_workflow_gives_a_number(self):
+        others = ("", self.RELEASE_YML.replace("release.yml", "ci.yml"), self.RELEASE_YML.replace("NOVA-HEN", "fork"),
+                  "x/" + self.RELEASE_YML, self.RELEASE_YML.replace("release.yml", "release.yml.yml"))
+        for release in (VERSION, f"{VERSION}-dev.3", f"{VERSION}-dev.12"):
+            self.assertEqual(self.configure(release, self.RELEASE_YML), (0, [release], ""))
+            for workflow in others:
+                with self.subTest(release, workflow=workflow):
+                    code, announced, why = self.configure(release, workflow)
+                    self.assertNotEqual(code, 0)
+                    self.assertEqual(announced, [])
+                    self.assertIn("only for .github/workflows/release.yml", why)
+        # No number, a dry run of release.yml included: a build that says it is not a release.
+        for workflow in (self.RELEASE_YML, *others):
+            self.assertEqual(self.configure("", workflow), (0, [f"{VERSION}-local"], ""))
+
+    def test_wrong_numbers(self):
+        for release in (f"v{VERSION}-dev.3", f"{VERSION}-dev.0", f"{VERSION}-dev.03", f"{VERSION}-dev.", f"{VERSION}-dev.3x",
+                        f"{VERSION}-dev.3\n", f"{VERSION}-local", f"{VERSION}-dry-run", "99.0.0-dev.1", f"1{VERSION}",
+                        VERSION.replace(".", "x"), "0", "OFF", " ", f"{VERSION}-dev.1234567890"):
+            with self.subTest(release):
+                code, announced, why = self.configure(release, self.RELEASE_YML)
+                self.assertNotEqual(code, 0)
+                self.assertEqual(announced, [])
+                self.assertIn("it must be", why)
+
+    @unittest.skipUnless("NOVA_BRIDGE_HOST" in os.environ, "run by ctest")
+    def test_the_build_holds_it_once_and_whole(self):
+        found = re.findall(rb"bridge_release=([^\0]*)\0", Path(os.environ["NOVA_BRIDGE_HOST"]).read_bytes())
+        self.assertEqual(set(found), {os.environ["NOVA_HEN_ANNOUNCED"].encode()})
+
+    def test_the_number_goes_from_the_request_to_the_console_builds(self):
+        release, ci = ((REPO / ".github/workflows" / f"{name}.yml").read_text() for name in ("release", "ci"))
+        self.assertIn("    with: # what the ELFs announce; none in a dry run\n      release: ${{ needs.request.outputs.publish"
+                      " == 'true' && needs.request.outputs.tag || '' }}\n", release)
+        # Through the environment, never pasted into a command, and only for the console ELFs.
+        self.assertEqual(re.findall(r".*inputs\.release.*", ci), ["          RELEASE: ${{ inputs.release }}"])
+        self.assertEqual(re.findall(r".*(?:\$RELEASE|\{RELEASE|NOVA_HEN_RELEASE).*", ci),
+                         ['          "-DNOVA_HEN_RELEASE=${RELEASE#v}"'])
+        self.assertIn("NOVA_HEN_RELEASE", ci[ci.index("\n  console:"):ci.index("\n  nova-watch-windows:")])
 
 
 class Workflow(unittest.TestCase):

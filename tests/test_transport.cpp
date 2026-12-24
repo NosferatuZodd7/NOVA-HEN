@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <thread>
 
@@ -27,11 +28,13 @@ struct RawWs {
     int fd = -1;
     ws::Decoder dec{ws::Role::Client, 1 << 20};
     std::string http;
+    int receive_buffer = 0;  // before connect(); 0: the system's
     ~RawWs() {
         if (fd >= 0) ::close(fd);
     }
     bool connect(std::uint16_t port, const std::string& path = "/nova/v1", const std::string& extra_headers = "") {
         fd = ::socket(AF_INET, SOCK_STREAM, 0);
+        if (receive_buffer) ::setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &receive_buffer, sizeof receive_buffer);
         sockaddr_in a{};
         a.sin_family = AF_INET;
         a.sin_port = htons(port);
@@ -86,6 +89,32 @@ std::string req(const std::string& id, const std::string& method) {
     r.id = id;
     r.method = method;
     return P::encode(r);
+}
+
+// Asks (ids 0, 1, ...) and does not read, until the server takes no more requests because an answer waits to go out.
+// How many it asked; `rest` is what is left to send of the last one. 0: the connection failed.
+int ask_until_stuck(RawWs& c, std::string& rest) {
+    int asked = 0;
+    for (int quiet = 0; quiet < 10;) {
+        if (rest.empty()) rest = ws::encode_message(ws::Role::Client, ws::Opcode::Text, req(std::to_string(asked++), "system.getInfo"));
+        const ssize_t n = ::send(c.fd, rest.data(), rest.size(), MSG_NOSIGNAL | MSG_DONTWAIT);
+        if (n > 0) {
+            rest.erase(0, static_cast<std::size_t>(n));
+            quiet = 0;
+            continue;
+        }
+        if (errno != EAGAIN && errno != EWOULDBLOCK) return 0;
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        ++quiet;
+    }
+    return asked;
+}
+
+template <class F>
+bool within(std::chrono::milliseconds limit, F done) {
+    const auto end = std::chrono::steady_clock::now() + limit;
+    while (!done() && std::chrono::steady_clock::now() < end) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    return done();
 }
 }  // namespace
 
@@ -296,6 +325,91 @@ TEST(request_pipelined_behind_login_is_checked_as_signed) {
     CHECK_EQ(got_next["id"], "s1");
     CHECK_EQ(got_next["status"], "success");
     CHECK(got_next["result"].contains("compatibility"));  // the full, logged-in answer
+    server.stop();
+}
+
+TEST(clients_that_never_read_do_not_hold_up_the_stop) {
+    nht::Env env;
+    REQUIRE(env.rt != nullptr);
+    bridge::BridgeServer server(env.bridge(), env.rt->log(), {"127.0.0.1", 0, 8, 2000});
+    REQUIRE(server.start().is_ok());
+    RawWs silent[3], other;
+    std::string rest[3];
+    for (auto& c : silent) {
+        c.receive_buffer = 4096;
+        REQUIRE(c.connect(server.port()));
+    }
+    CHECK(ask_until_stuck(silent[0], rest[0]) > 0);
+    REQUIRE(other.connect(server.port()));  // served meanwhile
+    REQUIRE(other.next().has_value());      // hello
+    other.send_text(req("o1", "system.getInfo"));
+    const auto answer = other.next();
+    REQUIRE(answer.has_value());
+    CHECK_EQ(json::parse(answer->payload)["id"], "o1");
+    CHECK(ask_until_stuck(silent[1], rest[1]) > 0 && ask_until_stuck(silent[2], rest[2]) > 0);
+
+    std::atomic<bool> stopped{false};
+    std::thread stopper([&] {
+        server.stop();
+        stopped = true;
+    });
+    CHECK(within(std::chrono::seconds(10), [&] { return stopped.load(); }));
+    for (auto& c : silent) {  // a stop() that still waits ends now, and the test with it
+        ::close(c.fd);
+        c.fd = -1;
+    }
+    stopper.join();
+}
+
+// The limit is for the whole message: reading a little now and then does not prolong it.
+TEST(a_client_that_reads_a_byte_at_a_time_is_let_go) {
+    nht::Env env;
+    REQUIRE(env.rt != nullptr);
+    bridge::BridgeServer server(env.bridge(), env.rt->log(), {"127.0.0.1", 0, 8, 2000});
+    REQUIRE(server.start().is_ok());
+    RawWs c;
+    c.receive_buffer = 4096;
+    REQUIRE(c.connect(server.port()));
+    std::string rest;
+    CHECK(ask_until_stuck(c, rest) > 0);
+    CHECK_EQ(env.bridge().connection_count(), 1);
+    CHECK(within(std::chrono::seconds(20), [&] {
+        char byte;
+        (void)!::recv(c.fd, &byte, 1, MSG_DONTWAIT);
+        return env.bridge().connection_count() == 0;
+    }));
+    ::close(c.fd);
+    c.fd = -1;
+    server.stop();
+}
+
+TEST(a_slow_reader_gets_every_answer_whole) {
+    nht::Env env;
+    REQUIRE(env.rt != nullptr);
+    bridge::BridgeServer server(env.bridge(), env.rt->log(), {"127.0.0.1", 0, 8, 2000});
+    REQUIRE(server.start().is_ok());
+    RawWs c;
+    c.receive_buffer = 4096;
+    REQUIRE(c.connect(server.port()));
+    REQUIRE(c.next().has_value());  // hello
+    std::string rest;
+    const int asked = ask_until_stuck(c, rest);
+    REQUIRE(asked > 0);
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+    std::thread sender([&] { c.send_raw(rest); });  // may wait until the server reads again
+    const auto t0 = std::chrono::steady_clock::now();
+    int whole = 0;
+    for (; whole < asked; ++whole) {  // 6 s in all: longer than any one message may take
+        const auto m = c.next(5000);
+        if (!m || json::parse(m->payload)["id"] != std::to_string(whole)) break;
+        std::this_thread::sleep_until(t0 + std::chrono::milliseconds(6000LL * whole / asked));
+    }
+    CHECK_EQ(whole, asked);
+    sender.join();
+    c.send_text(req("last", "system.getInfo"));  // and the connection goes on
+    const auto last = c.next();
+    REQUIRE(last.has_value());
+    CHECK_EQ(json::parse(last->payload)["id"], "last");
     server.stop();
 }
 

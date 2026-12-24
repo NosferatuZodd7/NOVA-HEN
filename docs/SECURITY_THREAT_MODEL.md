@@ -226,10 +226,12 @@ directory a default FTP server does not serve. Guidance: do not run an open FTP
   a plugin that keeps failing.
 - The deadline check runs after a handler: a request answered with
   `DEADLINE_EXCEEDED` may still have had its effect.
-- Sockets have no send timeout. A logged-in client that subscribes and then
-  stops reading can, once its TCP buffer is full, hold up every thread that
-  publishes an event (job worker, other connections' logins and closes), because
-  events are numbered and sent in order Bridge-wide. Planned after the v1 freeze.
+- A message has 5 s in all to go out (0.5 s while NOVA stops); one that does not
+  ends its connection. Until then a logged-in client that subscribes and does not
+  read can hold up the threads that publish an event (job worker, other
+  connections' logins and closes), because events are numbered and sent in order
+  Bridge-wide. A client that needs more than 5 s to read one message (256 KiB at
+  most) cannot use NOVA.
 - The pairing code is only as private as the loader's connection and the
   loading PC (L3), and, with the toast, the console screen and anything that
   mirrors it.

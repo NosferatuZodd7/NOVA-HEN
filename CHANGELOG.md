@@ -5,6 +5,8 @@ protocol version.
 
 ## Unreleased
 
+- Transport: a message has a time limit to go out, 5 s in all and 0.5 s while NOVA stops; one that does not go whole ends
+  its connection. **Host tests only**.
 - Draft 1.2 `files.*`: a USB drive that stops answering no longer hangs anything (it held the connection that asked, the
   check for new drives, and with it the stop of NOVA). Every call on a drive now runs on that drive's own thread, one at
   most, by the mechanism of `storage.getSpace` (now `services/drive_reads.hpp`, shared by both): `files.list` and

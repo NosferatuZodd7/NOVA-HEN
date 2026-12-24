@@ -24,17 +24,30 @@ namespace ws = nova::protocol::ws;
 namespace nova::hen::bridge {
 
 namespace {
-bool send_all(int fd, const std::string& data) {
+constexpr int kSendMs = 5000;  // for a whole message, however much of it the peer has read
+constexpr int kWhileStoppingMs = 500;  // to send or to drain: keeps stop() near its ~2 s budget
+
+// False: the message did not go whole, so nothing more may be sent on `fd`.
+bool send_all(int fd, const std::string& data, const std::atomic<bool>& stopping) {
+#ifdef MSG_NOSIGNAL
+    constexpr int flags = MSG_DONTWAIT | MSG_NOSIGNAL;
+#else
+    constexpr int flags = MSG_DONTWAIT;
+#endif
+    const auto start = std::chrono::steady_clock::now();
     std::size_t off = 0;
     while (off < data.size()) {
-#ifdef MSG_NOSIGNAL
-        ssize_t n = ::send(fd, data.data() + off, data.size() - off, MSG_NOSIGNAL);
-#else
-        ssize_t n = ::send(fd, data.data() + off, data.size() - off, 0);
-#endif
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) return false;
-        off += static_cast<std::size_t>(n);
+        const ssize_t n = ::send(fd, data.data() + off, data.size() - off, flags);
+        if (n > 0) {
+            off += static_cast<std::size_t>(n);
+        } else if (n == 0 || (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK)) {
+            return false;
+        }
+        if (off == data.size()) break;
+        const auto limit = std::chrono::milliseconds(stopping ? kWhileStoppingMs : kSendMs);
+        if (std::chrono::steady_clock::now() - start >= limit) return false;
+        pollfd p{fd, POLLOUT, 0};
+        (void)::poll(&p, 1, 100);  // short: `stopping` may change meanwhile
     }
     return true;
 }
@@ -43,7 +56,6 @@ bool send_all(int fd, const std::string& data) {
 // close frame, an HTTP error). So: shut down the send side only, read and drop what the peer still
 // sends until it closes or a limit is reached, then close. Limits are per connection.
 constexpr int kDrainMs = 2000;
-constexpr int kDrainWhileStoppingMs = 500;  // keeps stop() near its ~2 s budget
 constexpr std::size_t kDrainBytes = 1 << 20;
 
 void drain_and_close(int fd, int max_ms, std::size_t max_bytes, const std::atomic<bool>* stopping) {
@@ -52,7 +64,7 @@ void drain_and_close(int fd, int max_ms, std::size_t max_bytes, const std::atomi
     char tmp[16384];
     std::size_t total = 0;
     while (total < max_bytes) {
-        const auto limit = std::chrono::milliseconds(stopping && *stopping ? std::min(max_ms, kDrainWhileStoppingMs) : max_ms);
+        const auto limit = std::chrono::milliseconds(stopping && *stopping ? std::min(max_ms, kWhileStoppingMs) : max_ms);
         const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(start + limit - std::chrono::steady_clock::now()).count();
         if (left <= 0) break;
         pollfd p{fd, POLLIN, 0};
@@ -67,20 +79,23 @@ void drain_and_close(int fd, int max_ms, std::size_t max_bytes, const std::atomi
 }  // namespace
 
 struct BridgeServer::Conn : IConnection {
+    explicit Conn(const std::atomic<bool>& server_stopping) : stopping(server_stopping) {}
+    const std::atomic<bool>& stopping;
     int fd = -1;
     std::string remote;
     std::mutex send_mu;
     std::atomic<bool> closed{false};
 
-    void send_text(const std::string& text) override {
+    void send_text(const std::string& text) override { send_message(ws::Opcode::Text, text); }
+    void send_message(ws::Opcode opcode, const std::string& payload) {
         std::lock_guard<std::mutex> lk(send_mu);
         if (closed) return;
-        if (!send_all(fd, ws::encode_message(ws::Role::Server, ws::Opcode::Text, text))) closed = true;
+        if (!send_all(fd, ws::encode_message(ws::Role::Server, opcode, payload), stopping)) closed = true;
     }
     void close(std::uint16_t code, const std::string& reason) override {
         std::lock_guard<std::mutex> lk(send_mu);
         if (closed.exchange(true)) return;
-        (void)send_all(fd, ws::encode_close(ws::Role::Server, code, reason));
+        (void)send_all(fd, ws::encode_close(ws::Role::Server, code, reason), stopping);
         // Send side only (see drain_and_close); the reader sees `closed` within its 500 ms poll.
         ::shutdown(fd, SHUT_WR);
     }
@@ -221,7 +236,7 @@ void BridgeServer::accept_loop() {
         inet_ntop(AF_INET, &peer.sin_addr, ip, sizeof ip);
         if (active_.load() >= opts_.max_connections) {
             auto resp = ws::make_http_error(503, "too many connections");  // PROTOCOL.md 1: with Retry-After (s)
-            (void)send_all(fd, resp.insert(resp.find("\r\n") + 2, "Retry-After: 1\r\n"));
+            (void)send_all(fd, resp.insert(resp.find("\r\n") + 2, "Retry-After: 1\r\n"), stopping_);
             // On the accept thread: only a short read of the request that already arrived, so a
             // flood of refused connections cannot hold up accepting.
             drain_and_close(fd, 50, 16 * 1024, nullptr);
@@ -230,7 +245,7 @@ void BridgeServer::accept_loop() {
         }
         int one = 1;
         ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
-        auto c = std::make_shared<Conn>();
+        auto c = std::make_shared<Conn>(stopping_);
         c->fd = fd;
         c->remote = ip;
         ++active_;
@@ -275,24 +290,24 @@ void BridgeServer::serve(std::shared_ptr<Conn> c) {
         buf.append(tmp, static_cast<std::size_t>(n));
         auto st = ws::parse_upgrade_request(buf, up, consumed, err);
         if (st == ws::ParseStatus::Invalid) {
-            (void)send_all(c->fd, ws::make_http_error(400, err));
+            (void)send_all(c->fd, ws::make_http_error(400, err), stopping_);
             return;
         }
         if (st == ws::ParseStatus::Ok) break;
         if (buf.size() > ws::kMaxHandshakeBytes) {
-            (void)send_all(c->fd, ws::make_http_error(431, "handshake too large"));
+            (void)send_all(c->fd, ws::make_http_error(431, "handshake too large"), stopping_);
             return;
         }
     }
     if (up.path != nova::protocol::kDefaultPath) {
-        (void)send_all(c->fd, ws::make_http_error(404, "unknown path"));
+        (void)send_all(c->fd, ws::make_http_error(404, "unknown path"), stopping_);
         return;
     }
     if (up.headers.count("origin")) {  // PROTOCOL.md 1: no browser clients in v1; browsers always send Origin
-        (void)send_all(c->fd, ws::make_http_error(403, "Forbidden"));
+        (void)send_all(c->fd, ws::make_http_error(403, "Forbidden"), stopping_);
         return;
     }
-    if (!send_all(c->fd, ws::make_upgrade_response(up.key))) return;
+    if (!send_all(c->fd, ws::make_upgrade_response(up.key), stopping_)) return;
 
     // 2. Frames.
     ws::Decoder dec(ws::Role::Server, nova::protocol::kMaxMessageBytes);
@@ -312,11 +327,7 @@ void BridgeServer::serve(std::shared_ptr<Conn> c) {
         if (st == ws::Decoder::Status::Message) {
             switch (m.opcode) {
                 case ws::Opcode::Text: bridge_.on_text(id, m.payload); tick_ms = 10; break;
-                case ws::Opcode::Ping: {
-                    std::lock_guard<std::mutex> lk(c->send_mu);
-                    if (!c->closed) (void)send_all(c->fd, ws::encode_message(ws::Role::Server, ws::Opcode::Pong, m.payload));
-                    break;
-                }
+                case ws::Opcode::Ping: c->send_message(ws::Opcode::Pong, m.payload); break;
                 case ws::Opcode::Close: c->close(ws::close_code::Normal, ""); done = true; break;
                 case ws::Opcode::Binary: c->close(ws::close_code::UnsupportedData, "binary frames not accepted"); done = true; break;
                 default: break;

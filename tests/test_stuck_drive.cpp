@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Draft 1.2 files.* with a drive that stops answering, on the SIMULATED host. The calls NOVA makes on a drive are defined
-// again here, for this program only: the chosen one, at the chosen place, does not return until release(), or is slow.
+// again here, for this program only: the chosen one, at the chosen place, does not return until release(), or is slow, or
+// fails.
 #include <dirent.h>
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -8,6 +9,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <cerrno>
 #include <climits>
 #include <cstdarg>
 #include <filesystem>
@@ -30,6 +32,7 @@ namespace {
 std::atomic<bool> g_stuck{false};
 std::atomic<int> g_held{0};
 std::atomic<int> g_slow_ms{0};  // not 0: the chosen call only takes this long
+std::atomic<int> g_names{-1};  // not negative: readdir() gives this many more names, then EIO
 std::mutex g_mu;  // guards the two names
 std::string g_call, g_path;
 
@@ -108,6 +111,11 @@ DIR* opendir(const char* p) {
 dirent* readdir(DIR* d) {
     static auto* const f = real(&::readdir, "readdir");
     gate("readdir", ::dirfd(d));
+    if (g_names == 0) {
+        errno = EIO;
+        return nullptr;
+    }
+    if (g_names > 0) --g_names;
     return f(d);
 }
 int closedir(DIR* d) {
@@ -232,6 +240,19 @@ TEST(a_busy_drive_stays_available) {
     CHECK(f.probe());
     CHECK(!available(f, 0) && available(f, 1));
     CHECK(release());
+}
+
+// A drive pulled out while a folder is read: an error, not the names read so far as if they were all.
+TEST(a_folder_read_in_part_is_an_error) {
+    Drives d;
+    FilesService f(d.provider, d.d.path + "/nova", d.bus, 60s);
+    for (int names : {0, 1, 3}) {  // 3: all of them, ".", ".." and "one.txt"
+        g_names = names;
+        const auto cut = wait_for(f.list("usb0", "dir", 0, 50));
+        g_names = -1;
+        CHECK(cut.code() == OutcomeCode::Unavailable);
+    }
+    CHECK_EQ(wait_for(f.list("usb0", "dir", 0, 50)).value()["items"].size(), 1u);
 }
 
 // The parent of a mount point is looked at too (USB drives on a console).

@@ -14,7 +14,8 @@ protocol version.
   client and the stop of NOVA do not wait. The check goes ahead of the requests that wait, so a drive that is only busy
   stays available. The root becomes `available: false` when the check that runs every 5 s gets
   no answer either (up to about 7 s later) and until a check is answered; before that each request waits its own 2 s. A
-  drive plugged in while another one is stuck is announced at once. New test program `stuck_drive`: each call that can hang, two
+  drive plugged in while another one is stuck is announced at once. A folder that cannot be read to its end (a drive
+  pulled out meanwhile) is an error, no longer a list with part of the names. New test program `stuck_drive`: each call that can hang, two
   drives, a drive that comes back, stopping meanwhile. Still **off** by default and turned on nowhere:
   `features.files` waits for the maintainer's review, then for HARDWARE_TEST_PLAN.md A14. **Build verified and host
   tests only**.

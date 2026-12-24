@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <climits>
 #include <cstdlib>
 
@@ -271,7 +272,14 @@ Outcome<json> FilesService::Disk::list(const FileRoot& def, const std::string& p
     if (!dir) return Outcome<json>::not_found(kNotFound);
     std::vector<std::string> names;
     bool truncated = false;
-    while (dirent* e = ::readdir(dir)) {
+    int err = 0;
+    for (;;) {
+        errno = 0;  // the end and an error (a drive pulled out) both give a null pointer
+        const dirent* e = ::readdir(dir);
+        if (!e) {
+            err = errno;
+            break;
+        }
         std::string n = e->d_name;
         if (n == "." || n == "..") continue;
         if (names.size() >= kMaxNames) {
@@ -281,6 +289,7 @@ Outcome<json> FilesService::Disk::list(const FileRoot& def, const std::string& p
         if (showable(n) && !hidden_path(d.full + "/" + n)) names.push_back(std::move(n));
     }
     ::closedir(dir);
+    if (err != 0) return Outcome<json>::unavailable("the folder could not be read to its end (errno " + std::to_string(err) + ")");
     std::sort(names.begin(), names.end());
     json items = json::array();
     for (std::size_t i = offset; i < names.size() && i < offset + limit; ++i) {

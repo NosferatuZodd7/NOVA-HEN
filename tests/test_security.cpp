@@ -660,6 +660,7 @@ TEST(console_notify_leaves_out_a_client_name_that_looks_private) {
     for (const std::string name : {"PC 192.0.2.10", "app 123\n456", "   ", "Living room (TV)"}) {
         Notifying d(env, name);
         CHECK_EQ(TestClient::code_of(d.notify("Test notice.")), "OK");
+        env.clock.advance(20'000);  // within the limit of codes on the screen
     }
     CHECK(env.toasts.size() == 4);
     CHECK(env.screen == (std::vector<std::string>{"NOVA: Test notice.", "NOVA: Test notice.", "NOVA: Test notice.", "NOVA (Living room (TV)): Test notice."}));
@@ -773,6 +774,158 @@ TEST(screen_approval_grants_privileged_scopes_only_through_the_screen) {
                                         {"client_nonce", P::generate_nonce()}});
     CHECK_EQ(r["result"]["code_shown_on"], "output");
     CHECK(!env.last_code.empty() && env.screen.size() == 1);
+}
+
+// Draft 1.2 §10.7: nobody reads the output any more (the payload loader's connection is closed).
+TEST(closed_output_puts_the_code_on_the_screen_only) {
+    for (bool approval : {false, true}) {
+        Config::Features f;
+        f.screen_approval = approval;
+        nht::Env env(nht::fixture_path(), -1, f);
+        REQUIRE(env.rt != nullptr);
+        env.output_open = false;
+        TestClient c(env.bridge());
+        auto r = c.call("auth.pair.begin", {{"client_name", "OrbisLink TV"}, {"client_kind", "tv"}, {"client_nonce", std::string(32, 'a')},
+                                            {"requested_scopes", {"READ_SYSTEM", "NOTIFY_CONSOLE", "ADMIN_OPERATIONS"}}});
+        REQUIRE(TestClient::code_of(r) == "OK");
+        CHECK_EQ(r["result"]["code_shown_on"], "screen");
+        CHECK(env.toasts.empty());  // that toast repeats a code of the output
+        REQUIRE(env.screen.size() == 1);
+        // The privileged scope is named only where entering the code grants it.
+        CHECK_EQ(env.screen[0], std::string(approval ? "approve ADMIN_OPERATIONS " : "") + "for 'OrbisLink TV': PAIRING CODE " + env.last_screen_code);
+        const std::string pid = r["result"]["pairing_id"];
+        auto complete = [&](const std::string& code) {
+            return c.call("auth.pair.complete", {{"pairing_id", pid}, {"proof", P::pairing_proof(code, pid, std::string(32, 'a'))}});
+        };
+        if (!approval) {  // the output may have got part of the first code: it is not used again
+            CHECK(!env.last_code.empty() && env.last_code != env.last_screen_code);
+            CHECK_EQ(TestClient::code_of(complete(env.last_code)), "UNAUTHENTICATED");
+        }
+        r = complete(env.last_screen_code);
+        REQUIRE(TestClient::code_of(r) == "OK");
+        CHECK(P::ScopeSet::from_strings(r["result"]["granted_scopes"].get<std::vector<std::string>>()) ==
+              (approval ? P::ScopeSet{P::Scope::ReadSystem, P::Scope::NotifyConsole, P::Scope::AdminOperations}
+                        : P::ScopeSet{P::Scope::ReadSystem, P::Scope::NotifyConsole}));
+        for (const auto& rec : env.rt->log().recent(0, 100000, LogLevel::Trace)) CHECK(rec.message.find(env.last_screen_code) == std::string::npos);
+        for (const auto& m : c.conn->messages()) CHECK(m.dump().find("\"" + env.last_screen_code) == std::string::npos);
+    }
+}
+
+TEST(closed_output_without_a_screen_refuses_to_pair) {
+    nht::TempDir dir;
+    host::HostOptions ho;
+    ho.data_dir = dir.path;
+    ho.on_pairing_code = [](const std::string&, const std::string&) { return false; };
+    auto p = host::make_host_platform(ho);
+    REQUIRE(p.is_ok());
+    ManualClock clock;
+    Logger log(Logger::Options{}, clock);
+    bridge::AuthManager auth(dir.path + "/devices.json", *p.value().notifier, clock, log, {});
+    auto r = auth.pair_begin(1, "192.0.2.10", "x", P::ClientKind::Tv, P::ScopeSet(), std::string(32, 'a'));
+    CHECK(!r && r.error.code == P::ErrorCode::CapabilityUnavailable);
+    CHECK(!auth.pairing_pending_on(1));
+}
+
+TEST(codes_on_the_screen_are_limited_per_address_and_for_the_console) {
+    nht::Env env;
+    REQUIRE(env.rt != nullptr);
+    env.output_open = false;
+    auto from = [&](const std::string& remote) {
+        TestClient c(env.bridge(), remote);  // a new connection each time, which also ends the pairing
+        return begin(c, P::generate_nonce()), c.last;
+    };
+    {  // three mistypes, then a new code: never stopped
+        TestClient c(env.bridge(), "192.0.2.10");
+        const std::string pid = begin(c, P::generate_nonce());
+        for (int i = 0; i < 3; ++i)
+            CHECK_EQ(TestClient::code_of(c.call("auth.pair.complete", {{"pairing_id", pid}, {"proof", std::string(64, 'e')}})), "UNAUTHENTICATED");
+        CHECK(c.pair(env, "tv").has_value());
+    }
+    env.clock.advance(1'000);
+    CHECK_EQ(TestClient::code_of(from("192.0.2.10")), "OK");
+    auto over = from("192.0.2.10");
+    CHECK_EQ(TestClient::code_of(over), "RATE_LIMITED");
+    CHECK_EQ(over["error"]["details"]["retry_after_ms"].get<int>(), 59'000);
+    CHECK_EQ(env.screen.size(), 3u);
+    const std::string last = env.last_code;
+    for (const char* remote : {"192.0.2.11", "192.0.2.12", "192.0.2.13"}) CHECK_EQ(TestClient::code_of(from(remote)), "OK");
+    CHECK_EQ(TestClient::code_of(from("192.0.2.14")), "RATE_LIMITED");  // the whole console's
+    CHECK_EQ(env.screen.size(), 6u);
+    env.clock.advance(58'999);
+    CHECK_EQ(TestClient::code_of(from("192.0.2.14")), "RATE_LIMITED");  // refused ones do not move the window
+    env.clock.advance(1);  // the first two leave it
+    CHECK_EQ(TestClient::code_of(from("192.0.2.14")), "OK");
+    CHECK_EQ(TestClient::code_of(from("192.0.2.10")), "OK");
+    CHECK_EQ(TestClient::code_of(from("192.0.2.15")), "RATE_LIMITED");
+
+    // While the output is open nobody is stopped; the toast that repeats its code is what the limit leaves out.
+    env.output_open = true;
+    for (int i = 0; i < 4; ++i) {
+        auto r = from("192.0.2.16");
+        CHECK_EQ(TestClient::code_of(r), "OK");
+        CHECK_EQ(r["result"]["code_shown_on"], "output");
+    }
+    CHECK(env.toasts.empty());
+    env.clock.advance(60'000);
+    for (int i = 0; i < 4; ++i) CHECK_EQ(TestClient::code_of(from("192.0.2.16")), "OK");
+    CHECK_EQ(env.toasts.size(), 3u);
+}
+
+TEST(approvals_by_code_count_towards_the_limit) {
+    Config::Features f;
+    f.screen_approval = true;
+    nht::Env env(nht::fixture_path(), -1, f);
+    REQUIRE(env.rt != nullptr);
+    for (int i = 0; i < 4; ++i) {
+        TestClient c(env.bridge());
+        CHECK_EQ(c.pair(env, "desktop", {"ADMIN_OPERATIONS"}).has_value(), i < 3);
+        if (i == 3) CHECK_EQ(TestClient::code_of(c.last), "RATE_LIMITED");
+    }
+    CHECK(env.last_code.empty() && env.screen.size() == 3);
+}
+
+// The console's call runs on its own thread: the answer waits for its status, the Bridge does not.
+TEST(a_code_the_screen_does_not_take_drops_the_pairing) {
+    std::promise<void> release;
+    std::shared_future<void> gate = release.get_future().share();
+    std::atomic<bool> hang{false};
+    std::atomic<int> calls{0}, status{static_cast<int>(0x80020003u)};
+    nht::Env env(nht::fixture_path(), -1, std::nullopt, nullptr, [&, gate](const std::string&) {
+        ++calls;
+        if (hang) gate.wait();
+        return status.load();
+    });
+    REQUIRE(env.rt != nullptr);
+    env.output_open = false;
+    const json params = {{"client_name", "x"}, {"client_kind", "tv"}, {"client_nonce", std::string(32, 'a')}};
+    TestClient a(env.bridge(), "192.0.2.10"), b(env.bridge(), "192.0.2.11");
+    CHECK_EQ(TestClient::code_of(a.call_and_wait("auth.pair.begin", params)), "CAPABILITY_UNAVAILABLE");
+    CHECK(!env.bridge().auth().pairing_pending_on(a.id));
+
+    status = 0;
+    hang = true;
+    CHECK(a.call("auth.pair.begin", params)["id"] != "r-2");  // no answer yet
+    for (int i = 0; i < 1000 && calls < 2; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    env.clock.advance(1'999);
+    CHECK(env.bridge().tick(a.id));  // still awaited
+    CHECK(a.response("r-2").is_null());
+    CHECK_EQ(TestClient::code_of(b.call("system.getInfo")), "OK");  // others, and this connection, are served
+    CHECK_EQ(TestClient::code_of(a.call("system.getInfo")), "OK");
+    CHECK_EQ(TestClient::code_of(b.call("auth.pair.begin", params)), "CONFLICT");
+    env.clock.advance(1);
+    CHECK(!env.bridge().tick(a.id));
+    CHECK_EQ(TestClient::code_of(a.response("r-2")), "CAPABILITY_UNAVAILABLE");
+    CHECK_EQ(TestClient::code_of(b.call("auth.pair.begin", params)), "CAPABILITY_UNAVAILABLE");  // the call is still out: one at a time
+    CHECK_EQ(calls.load(), 2);
+
+    release.set_value();
+    json r;
+    for (int i = 0; i < 500 && TestClient::code_of(r = b.call_and_wait("auth.pair.begin", params)) != "OK"; ++i) {
+        env.clock.advance(60'000);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    CHECK_EQ(TestClient::code_of(r), "OK");  // the slot came back
+    CHECK_EQ(r["result"]["code_shown_on"], "screen");
 }
 
 NHT_MAIN()

@@ -95,58 +95,74 @@ Status AuthManager::persist_locked() {
     return write_file_atomic(path_, json{{"version", 1}, {"devices", arr}}.dump(2), true);
 }
 
-AuthResult<PairBegin> AuthManager::pair_begin(std::uint64_t conn_id, const std::string& client_name, ClientKind kind,
-                                              ScopeSet requested, const std::string& client_nonce) {
+std::optional<ErrorInfo> AuthManager::start_pending(Pending& p, const std::string& remote, bool on_screen) {
+    std::lock_guard<std::mutex> lk(mu_);
+    const std::int64_t now = clock_.mono_ms();
+    if (pending_ && pending_->pairing_id == p.pairing_id) drop_pending_locked();  // begins again with another code
+    if (pending_ && pending_->expires_mono > now)
+        return ErrorInfo::make(P::ErrorCode::Conflict, "another pairing is pending", {{"retry_after_ms", pending_->expires_mono - now}});
+    if (on_screen)
+        if (const std::int64_t wait = screen_codes_.take(remote, now))
+            return ErrorInfo::make(P::ErrorCode::RateLimited, "too many pairing codes on the screen", {{"retry_after_ms", wait}});
+    p.pairing_id = "p-" + P::random_hex(12);
+    p.code = P::generate_pairing_code();
+    p.expires_mono = now + limits_.pairing_ttl_s * 1000LL;
+    p.open = std::make_shared<std::atomic<bool>>(true);
+    drop_pending_locked();  // an expired one
+    pending_ = p;
+    return std::nullopt;
+}
+
+AuthResult<PairBegin> AuthManager::pair_begin(std::uint64_t conn_id, const std::string& remote, const std::string& client_name,
+                                              ClientKind kind, ScopeSet requested, const std::string& client_nonce) {
+    AuthResult<PairBegin> failed;
     Pending p;
     p.client_name = P::display_safe(client_name);  // §4.2: untrusted; shown, logged and stored cleaned
     if (p.client_name.empty())
         return fail<PairBegin>(P::ErrorCode::InvalidRequest, "params.client_name has no displayable character");
-    {
-        std::lock_guard<std::mutex> lk(mu_);
-        const std::int64_t now = clock_.mono_ms();
-        if (pending_ && pending_->expires_mono > now)
-            return fail<PairBegin>(P::ErrorCode::Conflict, "another pairing is pending",
-                                   {{"retry_after_ms", pending_->expires_mono - now}});
-        p.pairing_id = "p-" + P::random_hex(12);
-        p.code = P::generate_pairing_code();
-        p.client_nonce = client_nonce;
-        p.kind = kind;
-        p.requested = requested;
-        p.conn_id = conn_id;
-        p.expires_mono = now + limits_.pairing_ttl_s * 1000LL;
-        p.open = std::make_shared<std::atomic<bool>>(true);
-        p.on_screen = screen_approval_ && !requested.intersect(P::privileged_scopes()).empty();
-        drop_pending_locked();  // an expired one
-        pending_ = p;
-    }
-    auto toast_report = [tl = toast_log_, id = p.pairing_id](const std::string& outcome) {
-        std::lock_guard<std::mutex> lk(tl->mu);
-        if (tl->log) tl->log->log(LogLevel::Info, "auth", "pairing toast: " + outcome, id);
-    };
-    auto still_pending = [open = p.open, clock = &clock_, until = p.expires_mono] { return open->load() && clock->mono_ms() < until; };
-    if (p.on_screen) {
-        // §10.4: the screen is the only channel; entering the code there approves the privileged scopes.
-        if (!notifier_.show_code_on_screen(p.client_name, p.code, p.requested.intersect(P::privileged_scopes()).to_strings(),
-                                           still_pending, toast_report)) {
-            std::lock_guard<std::mutex> lk(mu_);
-            drop_pending_locked();
-            return fail<PairBegin>(P::ErrorCode::CapabilityUnavailable, "the screen cannot show the code now; retry");
-        }
-        log_.log(LogLevel::Info, "auth", "pairing started for client '" + p.client_name + "', code on the screen only", p.pairing_id);
-        return okr(PairBegin{p.pairing_id, limits_.pairing_ttl_s * 1000LL, true});
-    }
-    Status shown = notifier_.show_pairing_code(p.client_name, p.code);
-    if (!shown) {
-        std::lock_guard<std::mutex> lk(mu_);
-        drop_pending_locked();
-        return fail<PairBegin>(P::ErrorCode::CapabilityUnavailable, "no local output channel for the pairing code: " + shown.message());
-    }
-    log_.log(LogLevel::Info, "auth", "pairing started for client '" + p.client_name + "'", p.pairing_id);
-    // Shown only while this pairing is pending: closed once used, cancelled or replaced, or at expiry.
+    p.client_nonce = client_nonce;
+    p.kind = kind;
+    p.requested = requested;
+    p.conn_id = conn_id;
+    const ScopeSet privileged = requested.intersect(P::privileged_scopes());
+    p.approves = screen_approval_ && !privileged.empty();
+    if (auto e = start_pending(p, remote, p.approves)) return failed.error = *e, failed;
     // The clock outlives the runtime (static default, or the caller's).
+    auto still_pending = [&] { return [open = p.open, clock = &clock_, until = p.expires_mono] { return open->load() && clock->mono_ms() < until; }; };
     // Its outcome is logged without the code or the client name.
-    notifier_.toast_pairing_code(p.client_name, p.code, still_pending, toast_report);
-    return okr(PairBegin{p.pairing_id, limits_.pairing_ttl_s * 1000LL, false});
+    auto toast_report = [&] {
+        return [tl = toast_log_, id = p.pairing_id](const std::string& outcome) {
+            std::lock_guard<std::mutex> lk(tl->mu);
+            if (tl->log) tl->log->log(LogLevel::Info, "auth", "pairing toast: " + outcome, id);
+        };
+    };
+    if (!p.approves) {
+        if (Status shown = notifier_.show_pairing_code(p.client_name, p.code)) {
+            log_.log(LogLevel::Info, "auth", "pairing started for client '" + p.client_name + "'", p.pairing_id);
+            bool toast;
+            {
+                std::lock_guard<std::mutex> lk(mu_);
+                toast = screen_codes_.take(remote, clock_.mono_ms()) == 0;
+            }
+            // Shown only while this pairing is pending: closed once used, cancelled or replaced, or at expiry.
+            if (toast) notifier_.toast_pairing_code(p.client_name, p.code, still_pending(), toast_report());
+            else toast_report()("skipped (too many codes on the screen)");
+            return okr(PairBegin{p.pairing_id, limits_.pairing_ttl_s * 1000LL, nullptr});
+        } else if (!notifier_.has_screen()) {
+            cancel_pairing(p.pairing_id);
+            return fail<PairBegin>(P::ErrorCode::CapabilityUnavailable, "no local output channel for the pairing code: " + shown.message());
+        }
+        // §10.7: nobody reads the output. A new code, since part of the first may have been written there.
+        if (auto e = start_pending(p, remote, true)) return failed.error = *e, failed;
+    }
+    auto screen = std::make_shared<std::atomic<int>>(0);
+    if (!notifier_.show_code_on_screen(p.client_name, p.code, p.approves ? privileged.to_strings() : std::vector<std::string>{},
+                                       still_pending(), toast_report(), [screen](bool shown) { *screen = shown ? 1 : -1; })) {
+        cancel_pairing(p.pairing_id);
+        return fail<PairBegin>(P::ErrorCode::CapabilityUnavailable, "the screen cannot show the code now; retry");
+    }
+    log_.log(LogLevel::Info, "auth", "pairing started for client '" + p.client_name + "', code on the screen only", p.pairing_id);
+    return okr(PairBegin{p.pairing_id, limits_.pairing_ttl_s * 1000LL, screen});
 }
 
 AuthResult<PairComplete> AuthManager::pair_complete(std::uint64_t conn_id, const std::string& pairing_id,
@@ -170,7 +186,7 @@ AuthResult<PairComplete> AuthManager::pair_complete(std::uint64_t conn_id, const
         drop_pending_locked();  // single use
     }
     // Code verified: only now may the console be asked about privileged scopes.
-    bool approved = p.on_screen;  // §10.4: the code was shown on the screen only
+    bool approved = p.approves;  // §10.4; a code on the screen because the output is closed (§10.7) approves nothing
     if (!approved && !p.requested.intersect(P::privileged_scopes()).empty()) {
         auto a = notifier_.confirm_elevated_scopes(p.client_name, p.requested.intersect(P::privileged_scopes()).to_strings());
         approved = a && a.value();
@@ -219,6 +235,11 @@ AuthResult<LoginOk> AuthManager::login(const std::string& device_id, const std::
 void AuthManager::connection_closed(std::uint64_t conn_id) {
     std::lock_guard<std::mutex> lk(mu_);
     if (pending_ && pending_->conn_id == conn_id) drop_pending_locked();
+}
+
+void AuthManager::cancel_pairing(const std::string& pairing_id) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (pending_ && pending_->pairing_id == pairing_id) drop_pending_locked();
 }
 
 bool AuthManager::pairing_pending_on(std::uint64_t conn_id) const {

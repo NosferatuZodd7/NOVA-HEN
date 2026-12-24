@@ -374,3 +374,37 @@ TEST(pairing_code_channel_must_be_a_connected_socket) {
     CHECK(!is_connected_socket(-1));
     for (int fd : {sv[0], sv[1], lone, p[0], p[1], devnull}) ::close(fd);
 }
+
+// The loader's connection over TCP: closed by the peer, it still looks connected until a write is answered.
+TEST(a_closed_loader_connection_is_seen_after_the_write) {
+    const int l = ::socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t len = sizeof a;
+    REQUIRE(::bind(l, reinterpret_cast<sockaddr*>(&a), len) == 0 && ::listen(l, 1) == 0);
+    REQUIRE(::getsockname(l, reinterpret_cast<sockaddr*>(&a), &len) == 0);
+    enum Peer { Open, FinishedSending, Closed, ResetAfterwards };
+    for (Peer peer : {Open, FinishedSending, Closed, ResetAfterwards}) {
+        const int loader = ::socket(AF_INET, SOCK_STREAM, 0);
+        REQUIRE(::connect(loader, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0);
+        const int out = ::accept(l, nullptr, nullptr);
+        if (peer == FinishedSending) ::shutdown(loader, SHUT_WR);  // sent the payload and reads on
+        if (peer == Closed) ::close(loader);
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        CHECK(is_connected_socket(out));  // not enough on its own
+        CHECK_EQ(::send(out, "x", 1, MSG_NOSIGNAL), 1);
+        if (peer == ResetAfterwards) {  // the answer to the write came before the look
+            const linger now{1, 0};
+            ::setsockopt(loader, SOL_SOCKET, SO_LINGER, &now, sizeof now);
+            ::close(loader);
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        const bool gone = peer == Closed || peer == ResetAfterwards;
+        CHECK_EQ(peer_closed_after_write(out), gone);
+        CHECK_EQ(is_connected_socket(out), !gone);
+        ::close(out);
+        if (!gone) ::close(loader);
+    }
+    ::close(l);
+}

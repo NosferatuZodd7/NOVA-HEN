@@ -5,6 +5,18 @@ protocol version.
 
 ## Unreleased
 
+- A second app can pair with a NOVA that is already running (draft 1.2, NOVA-SDK PROTOCOL.md §10.7). Once the payload
+  loader's connection is closed, `auth.pair.begin` no longer answers `CAPABILITY_UNAVAILABLE`: the code is shown on the
+  console's screen only, with the app's name, and the answer has `code_shown_on: "screen"`. With the connection open
+  nothing changes. Such a code approves no privileged scope; that still needs `features.screen_approval` and a client
+  that asks. At most 3 codes on the screen per address and 6 per console in any 60 s (`RATE_LIMITED`), approvals by code
+  included; the toast that repeats an output code counts too, and is left out over the limit. The answer now waits up to
+  2 s for the console's call: if that fails, hangs or cannot start, the pairing is dropped and answered
+  `CAPABILITY_UNAVAILABLE`, also for approvals by code. On PS4 and PS5 a loader connection that the PC has closed is
+  recognised right after the code was written to it; the screen then gets a new code. Always on, no `config.json` switch:
+  decision and risks in SECURITY_THREAT_MODEL.md, "Pairing on the screen". Host: `nova-bridge-host --output-closed`, a
+  third conformance run in CI. `nova-watch --pair` says where to look. HARDWARE_TEST_PLAN.md A11 and A20.
+  **Build verified and host tests only**: never run on a console.
 - The full version is announced: `bridge_release`, new and optional, in the hello and in `system.getInfo` (NOVA-SDK
   PROTOCOL.md §4.3), such as `0.1.0-dev.3`; `<version>-local` for any build that is not made by `release.yml`. It only
   informs. `bridge_version` keeps its value, now taken from the project's version. New CMake variable

@@ -76,7 +76,7 @@ Terminal **A**. This does what `socat` does in the plan: it sends the file,
 closes the sending half, then prints everything the loader sends back
 (NOVA's output) and keeps a copy in `terminal-a.log`. Keep this window open for
 the whole test: closing it closes the loader's connection, and NOVA then
-refuses new pairings (plan A11).
+shows new pairing codes on the TV only (plan A11, not tried on a console yet).
 
 ```powershell
 $c = [Net.Sockets.TcpClient]::new($Ip, $Loader); $s = $c.GetStream()

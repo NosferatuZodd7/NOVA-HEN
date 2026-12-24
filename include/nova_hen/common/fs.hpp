@@ -32,6 +32,9 @@ bool is_safe_relative_path(const std::string& rel);
 // True if `fd` is a socket with a connected peer. The console payloads show the pairing code only on
 // such a stdout (the loader's connection), never on klog, a console device, a pipe or a file (PROTOCOL.md 4.2).
 bool is_connected_socket(int fd);
+// Right after a write to such a socket: true if nobody can have read it, because the peer had closed the connection.
+// A peer that only finished sending looks the same until its system answers the write, so this waits up to 200 ms then.
+bool peer_closed_after_write(int fd);
 // True if `path` (after lexical normalization) is `root` or inside it.
 bool is_within(const std::string& root, const std::string& path);
 

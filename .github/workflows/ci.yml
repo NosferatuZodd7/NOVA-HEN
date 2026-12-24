@@ -62,6 +62,9 @@ jobs:
           python3 nova-sdk/conformance/run_with_bridge.py --conformance build-sdk/conformance/nova-conformance \
             -- --limits --revoke-self -- build/nova-bridge-host --port 0 \
             --fixtures "$PWD/NOVA-HEN/fixtures/host/default.json" --notify --screen-approval --disk-space
+          # As after the payload loader's connection has closed: every pairing code on the (simulated) screen only.
+          python3 nova-sdk/conformance/run_with_bridge.py --conformance build-sdk/conformance/nova-conformance \
+            -- --limits --revoke-self -- build/nova-bridge-host --port 0 --output-closed
 
   sanitizers:
     runs-on: ubuntu-latest

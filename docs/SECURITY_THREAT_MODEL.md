@@ -22,7 +22,7 @@ to widen them.
 |---|---|---|
 | Device secrets | `devices.json` (0600) on the console; client secure storage | anyone with one can log in as that device |
 | Session keys | memory only | integrity of a session's requests |
-| Pairing code | the payload's standard output, only while that is the loader's connection to the PC that sent the payload (L3: in cleartext on the LAN), then a console toast while that pairing is pending (needs hardware test before release); never klog, `nova.log` or a protocol message; 120 s, single use | grants a new device |
+| Pairing code | the payload's standard output, only while that is the loader's connection to the PC that sent the payload (L3: in cleartext on the LAN), then a console toast while that pairing is pending (needs hardware test before release); while that connection is closed, the console's screen only (draft 1.2, below); never klog, `nova.log` or a protocol message; 120 s, single use | grants a new device |
 | Scopes / privileged operations | device registry | plugin management, device revocation |
 | NOVA config, profiles, plugin state | data directory | availability, exposure (LAN opt-in) |
 | Logs and diagnostic reports | data directory, `diagnostics.*` | could leak secrets if not redacted |
@@ -39,7 +39,8 @@ to widen them.
 4. **Malicious local homebrew / plugin** on the console: runs in the same
    environment, may read NOVA's data directory.
 5. **Someone with the console or the loading PC in hand**: sees the pairing
-   code in the loader's terminal on the PC; can reset all pairings through the
+   code in the loader's terminal on the PC or, once that is closed, on the TV
+   (as do Remote Play viewers and a broadcast's audience); can reset all pairings through the
    activator's file access. There is no approval prompt on the consoles, so
    privileged scopes are never granted there, unless the draft 1.2
    `features.screen_approval` is turned on (below).
@@ -78,8 +79,8 @@ What the NOVA Runtime does, on the PS4 and PS5 builds:
 - it prints the code only while its standard output is a connected socket (the
   loader's connection). If the loader gave standard output to klog, a console
   device, a pipe or a file, or the connection is gone, it prints nothing and
-  `auth.pair.begin` answers `CAPABILITY_UNAVAILABLE` (retryable): "standard
-  output is not the loader's connection". This also covers activators or
+  shows a code on the TV only (draft 1.2, "Pairing on the screen" below). This
+  also covers activators or
   autoload paths that forward a payload's standard output to klog, which is
   commonly readable from the LAN;
 - the code is never logged: the `auth` log lines name the pairing id and the
@@ -90,8 +91,7 @@ What the NOVA Runtime does, on the PS4 and PS5 builds:
 - v1.1 (PS4: seen on the home screen in one run; PS5 and during games not
   tested): once printed, the code is also
   shown as an on-screen toast (`sceKernelSendNotificationRequest`, see
-  COMPATIBILITY_MATRIX.md, per-function exceptions). It does not replace
-  standard output and does not change when pairing is refused. It is sent once
+  COMPATIBILITY_MATRIX.md, per-function exceptions). It is sent once
   per pairing, off the Bridge thread, only while that pairing is pending; a
   blocked or failed call is dropped. Anyone who can see the screen, a broadcast
   or a Remote Play stream sees the code, and the toast may stay in the
@@ -103,11 +103,54 @@ What it cannot control: what the loader on the console does with that
 connection (a loader that also copies payload output to klog or to its own log
 would leak the code; none we know of does, unverified), what the PC does with
 it (terminal scrollback, logs of the tool that sent the ELF), and whether
-anyone still reads it: a connection that the PC has half-closed looks connected
-until the console's next write fails, so one code may still go out after the PC
-stopped listening (it then reaches nobody but an observer of the LAN).
+anyone still reads it: a connection that the PC has closed looks connected
+until the console's next write is answered. NOVA therefore looks again after it
+has written the code, for up to 200 ms; if the PC's system has said by then that
+the connection is gone, that code is dropped and a new one goes to the TV.
+Without an answer in that time the code counts as delivered, though it reached
+nobody but an observer of the LAN.
 Guidance: enable LAN access only on a trusted network, keep the loader
 connection open only while pairing, and close it afterwards.
+
+## Pairing on the screen while the output is closed (decision, draft 1.2)
+
+**Decision.** When nobody reads the payload's output any more, NOVA no longer
+refuses to pair: it shows the code on the console's screen only (NOVA-SDK
+PROTOCOL.md §10.7). This is always on, with no switch in `config.json`. Reason:
+two apps (a PC and a TV) are to use one running NOVA. Before, the second could
+only pair after NOVA had been sent again with a loader connection kept open,
+which also puts the code on the LAN (L3); on the screen it does not cross it.
+It is reachable only where the Bridge is: on `127.0.0.1`, or on the LAN once
+the user has set `bridge.lan_enabled`.
+
+**What gets worse (accepted).** Closing the loader's connection used to close
+pairing altogether. Now any peer that reaches port 7710 can start one at any
+time while NOVA runs:
+
+- *What it sees*: `pairing_id`, the lifetime and `code_shown_on: "screen"`,
+  never the code. *What the user sees*: a toast with a code and the name that
+  the peer chose.
+- *Guessing*: 3 of 1 000 000 per code. The limits (3 codes per address and 6 per
+  console in 60 s, 5 wrong proofs per address in 60 s) allow at most 5 guesses a
+  minute from one address and 18 from four or more: about 0.7 % and 2.6 % for a
+  whole day without a pause, with a toast on the TV every 10 s all that time.
+  Success gives the default and opt-in scopes, never a privileged one.
+- *Denial*: it can hold the one pending pairing, as before (L6), or use up the
+  console's six codes, so that nobody else pairs. Paired apps are not affected.
+- *A name that imitates something*: the toast always starts with
+  `NOVA pairing code:` and has the name in quotes, without control and bidi
+  characters, but a peer may call itself `OrbisLink TV`. The code is useless
+  to it unless a person types it into the attacker's app or reads it out. A
+  user enters only a code that their own app has just asked for.
+- *Someone who sees the screen* (in the room, Remote Play, a broadcast) can
+  read the code. To use it they also need the connection that began that
+  pairing, so they have to be the peer that started it: a LAN peer who sees the
+  screen can pair alone. The toast that repeats an output code already gave
+  that; now it no longer needs the loader's connection.
+
+Recovery is `bridge.lan_enabled: false`, and L4 for a device that got in. The
+approval of privileged scopes is unchanged: `features.screen_approval`, asked
+for by the client, and the code on the screen only.
 
 **L4: revoking one other device is impossible on the consoles.** They never
 grant `ADMIN_OPERATIONS` (no approval prompt), and the NOVA Runtime has no
@@ -137,6 +180,9 @@ directory a default FTP server does not serve. Guidance: do not run an open FTP
 |---|---|---|
 | unauthenticated use of the API | pre-login whitelist: pairing, login, reduced `system.getInfo` | `security: unauthenticated_calls_are_rejected`, `bridge: hello_and_reduced_prelogin_info` |
 | guessing the pairing code | 6 digits, 3 attempts then the pairing is cancelled, 120 s expiry, one pending pairing, bound to the connection that began it | `security: pairing_lockout_after_three_wrong_proofs`, `pairing_expires_after_120s_and_is_single_and_bound` |
+| codes put on the TV by any peer (draft 1.2 §10.7) | at most 3 per address and 6 per console in 60 s, approvals by code and the toast of an output code included; monotonic clock, at most 6 entries kept, not reset by a new connection; over it `RATE_LIMITED` and no code is made (a toast is left out) | `security: codes_on_the_screen_are_limited_per_address_and_for_the_console`, `approvals_by_code_count_towards_the_limit` |
+| a code on the screen that grants too much | only a code shown for §10.4 approves privileged scopes; one that is there because the output is closed approves none, and names none | `security: closed_output_puts_the_code_on_the_screen_only` |
+| a code sent another way when the screen does not take it, or a console call that hangs | the pairing is dropped and answered `CAPABILITY_UNAVAILABLE` when the call fails, has not returned after 2 s or cannot start; the call has its own thread and the Bridge goes on | `security: a_code_the_screen_does_not_take_drops_the_pairing`, `closed_output_without_a_screen_refuses_to_pair` (console call: build verified only) |
 | login brute force | HMAC proof over a fresh server nonce; 5 failed logins / wrong pairing proofs per minute per address (an unknown `pairing_id` is `NOT_FOUND` and not counted: no proof is checked for it) -> `RATE_LIMITED`; same error for unknown, revoked and wrong proof | `security: wrong_login_proof_and_unknown_device`, `failed_logins_are_rate_limited_per_address`, `unknown_pairing_id_is_not_found_and_not_counted` |
 | proof replay on another connection | proof depends on the per-connection `server_nonce` | `security: wrong_login_proof_and_unknown_device` |
 | request replay / tampering | strictly increasing `seq`, HMAC `mac` with the session key, constant-time compare; failure -> `REPLAY_DETECTED` and close | `security: replay_repeated_seq_closes`, `replay_bad_or_missing_mac_closes` |
@@ -144,7 +190,7 @@ directory a default FTP server does not serve. Guidance: do not run an open FTP
 | idle unauthenticated connections | closed (1008 `idle`) 30 s after opening without a login, except while a pairing begun on them is pending | `security: pre_login_idle_timeout_spares_a_pending_pairing`, `transport: transport_ticks_close_an_idle_connection` |
 | web pages reaching the Bridge | an upgrade request with an `Origin` header (browsers always send one) is refused with HTTP 403 | `transport: binary_frame_and_bad_path_are_rejected` |
 | hostile client names | `client_name` (1..64 code points) loses control and bidi characters before it is printed with the code, logged or stored | `bridge: client_name_counts_code_points_and_is_cleaned` |
-| pairing code leaking to klog | printed only to a connected-socket standard output (L3 above); never logged | `services: pairing_code_channel_must_be_a_connected_socket` (console path: build verified only) |
+| pairing code leaking to klog | printed only to a connected-socket standard output (L3 above); never logged | `services: pairing_code_channel_must_be_a_connected_socket`, `a_closed_loader_connection_is_seen_after_the_write` (console path: build verified only) |
 | pairing code toast outliving its pairing, or a blocking toast stalling the Bridge | one toast per pairing, only while it is pending (not used, cancelled, expired or dropped with its connection); sent on a detached thread, at most one in flight, failures dropped | `security: pairing_toast_only_while_the_pairing_is_pending`, `pairing_toast_runs_off_the_caller_thread_one_at_a_time` (console call: build verified only, needs hardware test before release) |
 | job results seen by the wrong session | a job's `result` (in `jobs.get`, `jobs.list`, `job.*` events) only for sessions with the scope of the method that started it; `jobs.cancel` needs that scope too | `bridge: job_results_need_the_starting_methods_scope` |
 | lost or compromised client | revocation (`ADMIN_OPERATIONS`, or a session revoking its own device; on the consoles only the latter, see L4) sends each of the device's connections an id-null `UNAUTHENTICATED`, closes them (1008 `revoked`, after the revoke answer) and blocks login | `security: revoked_device_session_is_closed`, `bridge: admin_device_management_and_revocation`, `revoking_its_own_device_needs_no_admin` |
@@ -181,6 +227,11 @@ directory a default FTP server does not serve. Guidance: do not run an open FTP
 - The pairing code is only as private as the loader's connection and the
   loading PC (L3), and, with the toast, the console screen and anything that
   mirrors it.
+- Any peer that reaches the Bridge can start a pairing whose code appears on
+  the TV, whenever NOVA runs ("Pairing on the screen" above). The limits are on
+  codes, not on patience: guessing for days is noisy, not impossible. A TV that
+  shows no toast (notifications off, during a game) makes pairing fail for the
+  user, not for an attacker who only guesses.
 - **Blocks draft 1.2 files:** a USB drive that stops answering is not handled.
   `statfs()`, `lstat()`, `opendir()` and `readdir()` on it have no time limit:
   one that hangs holds the thread that asked, and the thread that looks for

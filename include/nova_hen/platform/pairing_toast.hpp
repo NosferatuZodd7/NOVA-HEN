@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// On-screen toasts: post() for the pairing code, fire and forget (CAPABILITY_FEASIBILITY.md §4.8), and show()
+// On-screen toasts: post() for the pairing code, without waiting (CAPABILITY_FEASIBILITY.md §4.8), and show()
 // for a console.notify text, which waits a moment for the call's status.
 // The console call can block, so it never runs on the caller's (Bridge) thread: each post
-// starts a detached thread, and at most one is in flight. A busy or skipped toast is dropped;
-// the code has already gone to standard output. Every post reports one outcome line (the
+// starts a detached thread, and at most one is in flight. A busy or skipped toast is dropped. Every post reports one outcome line (the
 // console call's status, or why nothing was sent) for the log. The text is passed only to
 // `send`: it is never logged and never part of an outcome. Needs a hardware test before release.
 #pragma once
@@ -29,23 +28,29 @@ public:
     explicit PairingToast(Send send) : s_(std::make_shared<State>()) { s_->send = std::move(send); }
 
     // Shows `text` only if `still_pending()` is true when the toast thread runs. Returns false when
-    // nothing was started (a toast is still in flight, e.g. a wedged call, or no thread could start).
-    bool post(std::string text, std::function<bool()> still_pending, Report report) {
+    // nothing was started (a toast is still in flight, e.g. a wedged call, or no thread could start). Otherwise `done`
+    // is told on the toast thread whether the console took the text; never, if its call does not return.
+    bool post(std::string text, std::function<bool()> still_pending, Report report, std::function<void(bool shown)> done = {}) {
         if (s_->busy.exchange(true)) {
             report("skipped (one already in flight)");
             return false;
         }
         try {
             // Detached and holding only shared state: a wedged call never blocks shutdown.
-            std::thread([s = s_, text = std::move(text), still_pending = std::move(still_pending), report] {
+            std::thread([s = s_, text = std::move(text), still_pending = std::move(still_pending), report,
+                         done = std::move(done)] {
                 std::string outcome = "skipped (pairing no longer pending)";
+                bool shown = false;
                 if (still_pending()) {
+                    const int status = s->send(text);
+                    shown = status >= 0;
                     char rc[16];
-                    std::snprintf(rc, sizeof rc, "0x%08X", static_cast<unsigned>(s->send(text)));
+                    std::snprintf(rc, sizeof rc, "0x%08X", static_cast<unsigned>(status));
                     outcome = std::string("request returned ") + rc;
                 }
                 s->busy = false;
                 report(outcome);
+                if (done) done(shown);
             }).detach();
         } catch (...) {
             s_->busy = false;

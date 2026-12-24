@@ -46,7 +46,7 @@ of every v1 Bridge). Status words:
 |---|---|---|---|---|---|
 | Find the Bridge (port 7710, `/nova/v1`) | `events.hello` | implemented (host-sim) | build-only | build-only | `transport.*`, `hello.*` |
 | Console identity before pairing (`platform`, `bridge_version`, `protocol_version`) | `system.info` | implemented (host-sim) | build-only | build-only | `system.info_prelogin_reduced` |
-| Pairing with the 6-digit code | — (`auth.pair.begin`, `auth.pair.complete`) | implemented (host-sim) | build-only; code on the payload's stdout, only while that is the loader's connection, else pairing is refused (`CAPABILITY_UNAVAILABLE`); then also an on-screen toast (PS4: shown on the home screen in one run, not kept in the notification list; during a game not tested) | build-only; same as PS4 (toast not tested on PS5) | `pairing.*`, `limits.unknown_pairing_not_counted` |
+| Pairing with the 6-digit code | — (`auth.pair.begin`, `auth.pair.complete`) | implemented (host-sim) | build-only; code on the payload's stdout while that is the loader's connection, then also an on-screen toast; else on the screen only (draft 1.2 §10.7, **not tried on any console**) (toast on PS4: shown on the home screen in one run, not kept in the notification list; during a game not tested) | build-only; same as PS4 (toast not tested on PS5) | `pairing.*`, `limits.unknown_pairing_not_counted` |
 | Login, per-message MAC | — (`auth.login`) | implemented (host-sim) | build-only | build-only | `login.*`, `mac.*`, `seq.*` |
 | Capability manifest | `system.capabilities` | implemented (host-sim) | build-only | build-only | `capabilities.*` |
 | Console identity after login (`firmware`, `provider`, `compatibility`) | `system.info` | implemented (host-sim) | build-only; `firmware` absent (Unsupported), target `unlisted` | build-only; same | `system.info_full` |
@@ -146,10 +146,11 @@ Evidence (details in [CAPABILITY_FEASIBILITY.md](CAPABILITY_FEASIBILITY.md) §4.
   (plain toast fallback) and :196 (bounded queue, because the call can block);
   nexHEN @0b15de9: src/source/common/source/system.cpp:553 (plain fallback).
 
-Use is limited to the pairing code: one toast per pairing a client began, sent
-off the Bridge thread only while that pairing is pending (not used, cancelled or
-expired), at most one call in flight, no retry, and a failure leaves only the
-standard-output path. It reads and writes no device secret or credential store.
+For the pairing code it is used once per pairing a client began, off the Bridge
+thread and only while that pairing is pending (not used, cancelled or expired),
+at most one call in flight, no retry, at most 3 codes per address and 6 per
+console in 60 s. A failure leaves only the standard-output path; when that is
+closed (draft 1.2 §10.7), or for an approval (§10.4), the pairing fails. It reads and writes no device secret or credential store.
 
 ## Protocol capabilities
 
@@ -168,6 +169,7 @@ standard-output path. It reads and writes no device secret or credential store.
 | `console.notify` (draft 1.2; `NOTIFY_CONSOLE`; off unless `features.notify`) | Tested | Build verified; seen to work on one PS4 (`v0.1.0-dev.2`, in the menu and during a game); its limits and a conformance run still **need a hardware test** | Same as PS4, **needs hardware test** |
 | `discovery.probe` (draft 1.2; `READ_DISCOVERY`; off on a console unless `features.discovery`) | Tested (fixture values, redaction, rate limit) | Build verified only, **needs hardware test** | Same as PS4, **needs hardware test** |
 | `storage.space` (draft 1.2: `storage.getSpace`; `READ_TELEMETRY`; off unless `features.disk_space`) | Tested (fixture `statfs()` answers, absent and failing disks, a drive that never answers) | Build verified; seen to work on one PS4 (`v0.1.0-dev.2`: internal disk, USB drive, absent external disk); the space coming back after a delete and a conformance run still **need a hardware test** | Same as PS4, **needs hardware test** |
+| Pairing on the screen while the loader's connection is closed (draft 1.2 §10.7; always on), so two apps can share one NOVA | Tested | Build verified only, not tried on any console, **needs hardware test** | Same as PS4, **needs hardware test** |
 | Approval by on-screen code (draft 1.2; off unless `features.screen_approval`) | Tested | Build verified only, **needs hardware test** | Same as PS4, **needs hardware test** |
 | `klog.read` (draft 1.2; `READ_KERNEL_LOG`, privileged; lines redacted v1) | Tested against a test service on 127.0.0.1 | Build verified only, **needs hardware test**; never granted today (no console approval prompt) | Same as PS4, **needs hardware test** |
 | `events.files.roots_changed` (draft 1.2; also on a free-space move of 64 MiB) | Tested | Build verified only, **needs hardware test** | Same as PS4 |
@@ -190,7 +192,7 @@ standard-output path. It reads and writes no device secret or credential store.
 | `IFilesProvider` (draft 1.2) | fixture roots, `${FILES_DIR}` sample tree | roots `/mnt/usb0..7` (mount point); hides the activators' folders; POSIX only (`lstat`, `realpath`, `open` with `O_NOFOLLOW`, `opendir`/`readdir`/`dirfd`), needs hardware test | same, implemented separately |
 | `IKlogProvider` (draft 1.2) | fixture port or `--klog-port` | port 3232 on 127.0.0.1 (`socket`, `connect`, `poll`, `recv`), needs hardware test | same, implemented separately |
 | `IDisksProvider` (draft 1.2) | fixture `disks` | `statfs()` of the fixed places in `services/disk_space`, needs hardware test | same, implemented separately |
-| `INotifier` | callback; approver optional; toast test double | pairing code on the payload's stdout, then a toast (exception above; seen on a PS4 home screen in one run); privileged scopes refused | same (toast not tested on PS5) |
+| `INotifier` | callback; approver optional; toast test double | pairing code on the payload's stdout, then a toast (exception above; seen on a PS4 home screen in one run); a toast only while that output is closed (not tried); privileged scopes refused | same (toast not tested on PS5) |
 
 "Unsupported" on a console means no function for it is declared in the
 payload SDK's public headers, or the NOVA Runtime has not implemented it yet. It is
@@ -212,7 +214,8 @@ which is not Device verification.
   to klog (klog not checked yet). After
   that it is also shown as an on-screen toast while the pairing is pending
   (PS4 run: shown on the home screen and not kept in the notification list;
-  whether it shows during games, and PS5, are not tested).
+  whether it shows during games, and PS5, are not tested). While that connection
+  is closed the toast is the only place that has it (not tried on any console).
 - Randomness comes from `/dev/urandom` (NOVA-SDK). The Bridge probes it at
   start. If it cannot read it (then or later), the Bridge still runs but answers
   `auth.pair.begin`, `auth.pair.complete` and `auth.login` with

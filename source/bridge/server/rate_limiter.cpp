@@ -37,4 +37,20 @@ void FailedLoginLimiter::record_failure(const std::string& address, std::int64_t
     d.push_back(now_ms);
 }
 
+std::int64_t WindowLimiter::take(const std::string& key, std::int64_t now_ms) {
+    auto left = [&](const auto& t) { return t.second + window_ - now_ms; };
+    while (!taken_.empty() && left(taken_.front()) <= 0) taken_.pop_front();
+    std::int64_t wait = taken_.size() >= total_ ? left(taken_.front()) : 0;
+    std::size_t own = 0;
+    for (auto t = taken_.rbegin(); t != taken_.rend(); ++t)
+        if (t->first == key && ++own == per_key_) wait = std::max(wait, left(*t));
+    if (wait == 0) taken_.emplace_back(key, now_ms);
+    return wait;
+}
+
+void WindowLimiter::give_back(const std::string& key, std::int64_t taken_ms) {
+    auto t = std::find(taken_.begin(), taken_.end(), std::pair(key, taken_ms));
+    if (t != taken_.end()) taken_.erase(t);
+}
+
 }  // namespace nova::hen::bridge

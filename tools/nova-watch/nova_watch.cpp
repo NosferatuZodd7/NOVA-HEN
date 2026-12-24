@@ -158,7 +158,8 @@ int main(int argc, char** argv) {
         if (auto c = client.connect(opts); !c.ok()) return fail("cannot connect: " + c.error().message);
         auto ticket = client.pair_begin(opts.client_name, opts.client_kind).get();
         if (!ticket.ok()) return fail("pairing refused: " + ticket.error().message);
-        std::fputs("Pairing code (printed on the NOVA payload's output): ", stderr);
+        std::fputs(ticket->code_shown_on == "screen" ? "Pairing code (shown on the TV): "
+                                                     : "Pairing code (printed on the NOVA payload's output): ", stderr);
         std::string code;
         if (!std::getline(std::cin, code)) return fail("no pairing code on stdin");
         auto paired = client.pair_complete(*ticket, code).get();

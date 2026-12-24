@@ -384,11 +384,11 @@ class HostNotifier final : public INotifier {
 public:
     explicit HostNotifier(const HostOptions& o)
         : show_(o.on_pairing_code), toast_(o.on_pairing_toast), approve_(o.approve_elevated), screen_(o.on_screen),
-          notice_(o.notice_call ? o.notice_call : [s = o.on_screen](const std::string& text) { return s(text), 0; }) {}
+          notice_(o.notice_call ? o.notice_call : [s = o.on_screen](const std::string& text) { return s(text), 0; }),
+          code_(o.code_call), code_call_(o.code_call) {}
     Status show_pairing_code(const std::string& client, const std::string& code) override {
         if (!show_) return Status::unavailable("no pairing display configured");
-        show_(client, code);
-        return ok_status();
+        return show_(client, code) ? ok_status() : Status::unavailable("the simulated output is closed");
     }
     Outcome<bool> confirm_elevated_scopes(const std::string& client, const std::vector<std::string>& scopes) override {
         if (!approve_) return Outcome<bool>::ok(false);  // no console UI: deny
@@ -402,21 +402,26 @@ public:
     bool has_screen() const override { return static_cast<bool>(screen_); }
     Outcome<int> show_notice(const std::string& text) override { return screen_ ? notice_.show(text) : INotifier::show_notice(text); }
     bool show_code_on_screen(const std::string& client, const std::string& code, const std::vector<std::string>& scopes,
-                             std::function<bool()> still_pending, std::function<void(const std::string&)> report) override {
-        if (!screen_) return INotifier::show_code_on_screen(client, code, scopes, std::move(still_pending), std::move(report));
-        std::string asked;
-        for (const auto& s : scopes) asked += (asked.empty() ? "" : ", ") + s;
-        if (still_pending()) screen_("approve " + asked + " for '" + client + "': PAIRING CODE " + code);
+                             std::function<bool()> still_pending, std::function<void(const std::string&)> report,
+                             std::function<void(bool)> done) override {
+        if (!screen_) return INotifier::show_code_on_screen(client, code, scopes, std::move(still_pending), std::move(report), std::move(done));
+        std::string line;
+        for (const auto& s : scopes) line += (line.empty() ? "approve " : ", ") + s;
+        line += (line.empty() ? "for '" : " for '") + client + "': PAIRING CODE " + code;
+        if (code_call_) return code_.post(line, std::move(still_pending), std::move(report), std::move(done));
+        if (still_pending()) screen_(line);
         report("shown on the simulated screen");
+        done(true);
         return true;
     }
 
 private:
-    std::function<void(const std::string&, const std::string&)> show_;
+    std::function<bool(const std::string&, const std::string&)> show_;
     std::function<void(const std::string&, const std::string&, std::function<bool()>, std::function<void(const std::string&)>)> toast_;
     std::function<bool(const std::string&, const std::vector<std::string>&)> approve_;
     std::function<void(const std::string&)> screen_;
-    PairingToast notice_;  // as on a console
+    PairingToast notice_, code_;  // as on a console
+    std::function<int(const std::string&)> code_call_;
 };
 
 const SystemClock& system_clock() {

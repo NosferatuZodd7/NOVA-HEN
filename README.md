@@ -76,12 +76,13 @@ Run a simulated Bridge on the host:
 ```
 
 It binds `127.0.0.1` unless `--lan` is given. Protocol v1 has no TLS: on a LAN, use it only on a trusted network.
-The pairing code is printed on stdout.
+The pairing code is printed on stdout, or with `--output-closed` on the simulated screen.
 
 On a console: load `nova-hen-ps4.elf` or `nova-hen-ps5.elf` with the activator's payload loader (the file names keep
 the legacy `nova-hen-` prefix); one partial run on a PS4 so far, none on a PS5. It keeps its data in `/data/nova`, listens on port 7710 on
 `127.0.0.1` unless `bridge.lan_enabled` is set in `/data/nova/config.json`, prints the pairing code on its
-standard output only while that is the loader's connection (otherwise pairing is refused), then also shows it as
+standard output only while that is the loader's connection (otherwise on the TV only, so that a second app can pair
+with a NOVA that already runs; not tried on a console), then also shows it as
 an on-screen toast while that pairing is pending (v1.1; seen on a PS4 home screen, not yet tested on PS5 or during a game), and never grants `MANAGE_PLUGINS` or `ADMIN_OPERATIONS` (there is no console approval prompt).
 
 ## Safety and privacy

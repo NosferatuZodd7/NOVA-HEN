@@ -3,6 +3,7 @@
 
 #include <dirent.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -195,6 +196,15 @@ bool is_connected_socket(int fd) {
     sockaddr_storage peer{};
     socklen_t len = sizeof peer;
     return ::getpeername(fd, reinterpret_cast<sockaddr*>(&peer), &len) == 0;
+}
+
+bool peer_closed_after_write(int fd) {
+    char c;
+    const ssize_t n = ::recv(fd, &c, 1, MSG_PEEK | MSG_DONTWAIT);
+    if (n < 0) return errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR;  // reset already
+    if (n > 0) return false;
+    pollfd p{fd, 0, 0};
+    return ::poll(&p, 1, 200) > 0;
 }
 
 }  // namespace nova::hen

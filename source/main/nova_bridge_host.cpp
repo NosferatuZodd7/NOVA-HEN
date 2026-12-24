@@ -22,7 +22,7 @@ void usage() {
         "usage: nova-bridge-host [--port N] [--data-dir DIR] [--lan] [--fixtures FILE]\n"
         "                        [--approve-elevated] [--session-ttl-ms N] [--files-dir DIR]\n"
         "                        [--klog-port N] [--notify] [--screen-approval]\n"
-        "                        [--disk-space] [--verbose]\n"
+        "                        [--disk-space] [--output-closed] [--verbose]\n"
         "  --port N            TCP port (default from config, 7710; 0 = ephemeral)\n"
         "  --data-dir DIR      NOVA data directory (default ./nova-data)\n"
         "  --lan               listen on the LAN address from config instead of 127.0.0.1\n"
@@ -40,6 +40,8 @@ void usage() {
         "                      (features.screen_approval)\n"
         "  --disk-space        draft 1.2 storage.getSpace on (features.disk_space): the fixture's\n"
         "                      simulated disks\n"
+        "  --output-closed     as when the payload loader's connection is closed: pairing codes go\n"
+        "                      to the (simulated) screen only\n"
         "  --session-ttl-ms N  session lifetime in ms (tests only, e.g. conformance session.expiry)\n"
         "  --verbose           echo logs to stderr\n"
         "The pairing code is printed to stdout. Everything platform-side is simulated.");
@@ -51,7 +53,7 @@ int main(int argc, char** argv) {
     RuntimeOptions ro;
     ro.data_dir = "nova-data";
     host::HostOptions ho;
-    bool approve = false;
+    bool approve = false, output_closed = false;
     long long session_ttl_ms = 0;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -90,6 +92,8 @@ int main(int argc, char** argv) {
             ho.klog_port = static_cast<int>(p);
         } else if (a == "--approve-elevated") {
             approve = true;
+        } else if (a == "--output-closed") {
+            output_closed = true;
         } else if (a == "--notify" || a == "--screen-approval" || a == "--disk-space") {
             if (!ro.features) ro.features = Config::Features{};
             (a == "--notify" ? ro.features->notify : a == "--disk-space" ? ro.features->disk_space : ro.features->screen_approval) = true;
@@ -113,8 +117,9 @@ int main(int argc, char** argv) {
         }
     }
     ho.data_dir = std::filesystem::absolute(ro.data_dir).string();
-    ho.on_pairing_code = [](const std::string& client, const std::string& code) {
-        std::cout << "PAIRING CODE for '" << client << "': " << code << std::endl;
+    ho.on_pairing_code = [output_closed](const std::string& client, const std::string& code) {
+        if (!output_closed) std::cout << "PAIRING CODE for '" << client << "': " << code << std::endl;
+        return !output_closed;
     };
     ho.on_screen = [](const std::string& line) { std::cout << "SIMULATED SCREEN: " << line << std::endl; };
     if (approve)

@@ -257,7 +257,7 @@ public:
 // The pairing code goes to the payload's standard output, and only while that is a connected socket:
 // the loader's connection to the PC that sent the payload (PROTOCOL.md 4.2; L3: that connection crosses the
 // LAN in cleartext). When the loader gave stdout to klog, a console device, a pipe or a file, or the PC has
-// closed it, nothing is printed and pairing is refused: klog is commonly readable from the LAN.
+// closed it, nothing is printed and the code goes to the screen only: klog is commonly readable from the LAN.
 // Once printed, the code is also shown as an on-screen toast (CAPABILITY_FEASIBILITY.md §4.8), off the
 // Bridge thread and only while the pairing is pending; its outcome (the call's status, or why it was skipped) is logged.
 class Notifier final : public INotifier {
@@ -267,6 +267,7 @@ public:
             return Status::unavailable("standard output is not the loader's connection; send the payload again and keep that connection open");
         if (std::printf("NOVA pairing code for '%s': %s\n", client.c_str(), code.c_str()) < 0 || std::fflush(stdout) != 0)
             return Status::unavailable("stdout not writable");
+        if (peer_closed_after_write(STDOUT_FILENO)) return Status::unavailable("the loader's connection is closed");
         return ok_status();
     }
     Outcome<bool> confirm_elevated_scopes(const std::string&, const std::vector<std::string>&) override {
@@ -276,15 +277,16 @@ public:
                             std::function<void(const std::string&)> report) override {
         toast_.post("NOVA pairing code: " + code + " (for '" + client + "')", std::move(still_pending), std::move(report));
     }
-    // Draft 1.2, off unless config `features` turns them on. An on-screen code uses the pairing toast's slot.
+    // Draft 1.2. An on-screen code uses the pairing toast's slot.
     bool has_screen() const override { return true; }
     Outcome<int> show_notice(const std::string& text) override { return notice_.show(text); }
     bool show_code_on_screen(const std::string& client, const std::string& code, const std::vector<std::string>& scopes,
-                             std::function<bool()> still_pending, std::function<void(const std::string&)> report) override {
+                             std::function<bool()> still_pending, std::function<void(const std::string&)> report,
+                             std::function<void(bool)> done) override {
         std::string asked;
-        for (const auto& s : scopes) asked += (asked.empty() ? "" : ", ") + s;
-        return toast_.post("NOVA pairing code: " + code + " (for '" + client + "'; approves " + asked + ")", std::move(still_pending),
-                           std::move(report));
+        for (const auto& s : scopes) asked += (asked.empty() ? "; approves " : ", ") + s;
+        return toast_.post("NOVA pairing code: " + code + " (for '" + client + "'" + asked + ")", std::move(still_pending),
+                           std::move(report), std::move(done));
     }
 
 private:

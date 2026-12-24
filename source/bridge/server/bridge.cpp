@@ -179,6 +179,11 @@ bool Bridge::tick(std::uint64_t conn_id) {
         end_expired(*s, std::nullopt);  // unsolicited: id null
         return false;
     }
+    if (!s->waiting.empty()) {  // auth.pair.begin, until the console's screen has taken the code
+        s->idle_from = now;
+        lk.unlock();
+        return send_ready(*s);
+    }
     if (auth_.pairing_pending_on(conn_id)) {
         s->idle_from = now;  // the 30 s start again when the pairing ends
         return false;
@@ -320,26 +325,18 @@ json Bridge::console_notify(const RpcContext& ctx, const std::string& text) {
     }
     auto shown = P::notice_text(client, text);
     if (!shown) throw RpcError(ErrorCode::InvalidRequest, "params.text has nothing displayable or looks private (PROTOCOL.md 10.3)");
-    std::pair<std::string, std::int64_t> entry{ctx.device_id, 0};
+    std::int64_t now;
     {
         std::lock_guard<std::mutex> lk(notes_mu_);
-        const std::int64_t now = entry.second = d_.clock.mono_ms();
-        auto left = [now](const auto& n) { return n.second + P::kNoticeWindowMs - now; };
-        notices_.erase(std::remove_if(notices_.begin(), notices_.end(), [&](const auto& n) { return left(n) <= 0; }), notices_.end());
-        std::int64_t wait = notices_.size() >= P::kMaxNoticesPerConsole ? left(notices_.front()) : 0;
-        std::size_t own = 0;
-        for (auto n = notices_.rbegin(); n != notices_.rend(); ++n)
-            if (n->first == ctx.device_id && ++own == P::kMaxNoticesPerDevice) wait = std::max(wait, left(*n));
-        if (wait > 0)
+        now = d_.clock.mono_ms();
+        if (const std::int64_t wait = notices_.take(ctx.device_id, now))
             throw RpcError(ErrorCode::RateLimited, "too many notices from this device or on this console", {{"retry_after_ms", wait}});
-        notices_.push_back(entry);
     }
     auto sent = d_.platform.notifier->show_notice(*shown);
     const bool nothing_sent = sent.code() == OutcomeCode::Unavailable, refused = sent && sent.value() < 0;
     if (nothing_sent || refused) {  // nothing was shown: not counted
         std::lock_guard<std::mutex> lk(notes_mu_);
-        auto n = std::find(notices_.begin(), notices_.end(), entry);
-        if (n != notices_.end()) notices_.erase(n);
+        notices_.give_back(ctx.device_id, now);
     }
     if (nothing_sent) throw RpcError(ErrorCode::RateLimited, sent.message(), {{"retry_after_ms", 1000}});
     char status[32] = "";
@@ -466,7 +463,7 @@ json Bridge::sessions_json(std::uint64_t only) const {
     return arr;
 }
 
-P::Response Bridge::handle_auth(Session& s, const P::Request& req) {
+P::Response Bridge::handle_auth(Session& s, const P::Request& req, decltype(RpcContext::later)& later) {
     if (!rng_ok_) return P::Response::failure(req.id, ErrorInfo::make(ErrorCode::CapabilityUnavailable, kNoRng));
     Params p(req.params);
     const std::int64_t now = d_.clock.mono_ms();
@@ -482,11 +479,23 @@ P::Response Bridge::handle_auth(Session& s, const P::Request& req) {
                 if (auto sc = P::scope_from_string(n)) scopes.add(*sc);
             std::string nonce = p.str("client_nonce", 64);
             if (!P::is_lower_hex(nonce, 32)) Params::invalid("params.client_nonce must be 32 lowercase hex chars");
-            auto r = auth_.pair_begin(s.id, name, *kind, scopes, nonce);
+            auto r = auth_.pair_begin(s.id, s.remote, name, *kind, scopes, nonce);
             if (!r) return P::Response::failure(req.id, r.error);
-            return P::Response::success(req.id, {{"pairing_id", r.value->pairing_id},
-                                                 {"expires_in_ms", r.value->expires_in_ms},
-                                                 {"code_shown_on", r.value->on_screen ? "screen" : "output"}});
+            const json result = {{"pairing_id", r.value->pairing_id},
+                                 {"expires_in_ms", r.value->expires_in_ms},
+                                 {"code_shown_on", r.value->screen ? "screen" : "output"}};
+            if (r.value->screen)  // answered once the console has: its call runs on another thread and may never return
+                later = [this, result, id = r.value->pairing_id, screen = r.value->screen, until = now + kScreenAnswerMs]()
+                    -> std::optional<Outcome<json>> {
+                    const int status = *screen;
+                    if (status > 0) return Outcome<json>::ok(result);
+                    if (status == 0 && d_.clock.mono_ms() < until) return std::nullopt;
+                    auth_.cancel_pairing(id);
+                    d_.log.log(LogLevel::Warn, "auth", status < 0 ? "pairing dropped: the screen did not take the code"
+                                                                  : "pairing dropped: no answer from the console's notification call", id);
+                    return Outcome<json>::unavailable("the console's screen did not show the pairing code; try again");
+                };
+            return P::Response::success(req.id, result);
         }
         // pair.complete and login count towards the per-address failed-login limit.
         if (std::int64_t wait = login_limiter_.blocked_for(s.remote, now))
@@ -610,7 +619,14 @@ void Bridge::on_text(std::uint64_t conn_id, const std::string& text) {
         return send(*s, P::Response::failure(req.id, ErrorInfo::make(ErrorCode::Unauthenticated, "login required")));
     }
     if (req.method == "auth.pair.begin" || req.method == "auth.pair.complete" || req.method == "auth.login") {
-        P::Response r = handle_auth(*s, req);
+        decltype(RpcContext::later) later;
+        P::Response r = handle_auth(*s, req, later);
+        if (later) {
+            s->waiting.push_back({req.id, req.deadline_ms, now, std::move(later)});
+            lk.unlock();
+            send_ready(*s);
+            return;
+        }
         lk.unlock();
         if (r.ok && req.method == "auth.login") {
             d_.bus.publish(BusEvent{"device.connected", {{"device_id", s->device_id}, {"client_name", s->client_name},

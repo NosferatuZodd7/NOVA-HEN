@@ -112,6 +112,22 @@ def main():
         finally:
             bridge.p.send_signal(signal.SIGINT)
             bridge.p.wait(timeout=TIMEOUT)
+
+        # The payload loader's connection is closed: the code is on the (simulated) screen, and the prompt says so.
+        os.remove(store)
+        bridge = Proc([bridge_bin, "--port", "0", "--data-dir", os.path.join(tmp, "data"), "--output-closed"])
+        try:
+            port = bridge.wait_for(r"listening on port (\d+)", bridge.out).group(1)
+            c = Proc([watch_bin, "--host", "127.0.0.1", "--port", port, "--store", store, "--pair"], stdin=subprocess.PIPE)
+            code = bridge.wait_for(r"SIMULATED SCREEN: for 'nova-watch': PAIRING CODE (\d{6})", bridge.out).group(1)
+            c.p.stdin.write(code + "\n")
+            c.p.stdin.flush()
+            c.wait_for(r"watching all events", c.err)
+            assert any("shown on the TV" in line for line in c.err), c.err
+            assert c.interrupt() == 0
+        finally:
+            bridge.p.send_signal(signal.SIGINT)
+            bridge.p.wait(timeout=TIMEOUT)
     print("nova-watch: all checks passed")
 
 

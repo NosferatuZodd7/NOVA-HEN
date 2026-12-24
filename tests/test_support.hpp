@@ -68,7 +68,8 @@ struct Env {
     TempDir dir;
     TempDir files;  // the simulated files tree (draft 1.2), outside NOVA's data dir
     nova::hen::ManualClock clock;
-    std::string last_code;
+    std::string last_code;            // the last code given to the output, also when it did not take it
+    bool output_open = true;          // false: as when the payload loader's connection is closed
     std::string last_pair_client;
     std::vector<std::function<bool()>> toasts;  // one entry per on-screen toast requested; each is its still_pending
     std::vector<std::function<void(const std::string&)>> toast_reports;  // and its outcome callback
@@ -80,7 +81,8 @@ struct Env {
 
     explicit Env(std::string fixture = fixture_path(), int klog_port = -1,
                  std::optional<nova::hen::Config::Features> features = std::nullopt,
-                 std::shared_ptr<nova::hen::IDisksProvider> disks = nullptr) {  // null: the fixture's
+                 std::shared_ptr<nova::hen::IDisksProvider> disks = nullptr,  // null: the fixture's
+                 std::function<int(const std::string&)> code_call = nullptr) {  // null: `screen` takes a code at once
         using namespace nova::hen;
         host::HostOptions ho;
         ho.fixture_path = std::move(fixture);
@@ -90,6 +92,7 @@ struct Env {
         ho.on_pairing_code = [this](const std::string& c, const std::string& code) {
             last_pair_client = c;
             last_code = code;
+            return output_open;
         };
         ho.on_pairing_toast = [this](const std::string&, const std::string&, std::function<bool()> still_pending,
                                      std::function<void(const std::string&)> report) {
@@ -102,6 +105,7 @@ struct Env {
             if (line.size() > 6 && line.find("PAIRING CODE ") == line.size() - 19) last_screen_code = line.substr(line.size() - 6);
         };
         ho.notice_call = [this](const std::string& text) { return notice_call ? notice_call(text) : (screen.push_back(text), 0); };
+        ho.code_call = std::move(code_call);
         auto p = host::make_host_platform(ho);
         if (disks) p.value().disks = std::move(disks);
         RuntimeOptions ro;

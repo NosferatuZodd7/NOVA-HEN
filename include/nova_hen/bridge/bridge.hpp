@@ -36,6 +36,7 @@ namespace nova::hen::bridge {
 inline constexpr const char* kBridgeVersion = NOVA_HEN_VERSION;  // published apps compare it with the manifest's
 extern const char* const kBridgeRelease;  // "0.1.0-dev.3" or "0.1.0-local" (cmake/release.cmake); only informs
 inline constexpr std::int64_t kPreLoginIdleMs = 30'000;  // PROTOCOL.md 1: pre-login idle timeout
+inline constexpr std::int64_t kScreenAnswerMs = 2'000;  // PROTOCOL.md 10.7: how long a pairing waits for the console to take its code
 
 // PROTOCOL.md 7: a job's `result` is shown only to sessions holding the scope of the method that started it.
 bool may_see_job_result(const std::string& kind, ScopeSet scopes);
@@ -105,7 +106,8 @@ private:
     friend void register_handlers(Bridge& b);
     std::shared_ptr<Session> find(std::uint64_t id) const;
     void send(Session& s, const nova::protocol::Response& r);
-    nova::protocol::Response handle_auth(Session& s, const nova::protocol::Request& req);
+    // `later` is set when the answer waits for the console's screen; the returned response is then not used.
+    nova::protocol::Response handle_auth(Session& s, const nova::protocol::Request& req, decltype(RpcContext::later)& later);
     nlohmann::json update_subscriptions(std::uint64_t conn_id, const std::vector<std::string>& patterns, bool add);
     nlohmann::json sessions_json(std::uint64_t only_conn) const;  // 0 = all
     void deliver(const BusEvent& ev);
@@ -131,9 +133,9 @@ private:
     mutable std::mutex notes_mu_;
     std::vector<Notification> notes_;
     std::uint64_t next_note_ = 1;
-    // console.notify calls of the last minute, of every device (at most kMaxNoticesPerConsole): device id and time
-    // (mono ms). Not per session or pairing, so that neither a reconnection nor a new pairing resets it. Guarded by notes_mu_.
-    std::vector<std::pair<std::string, std::int64_t>> notices_;
+    // console.notify calls by device id. Not per session or pairing, so that neither a reconnection nor a new pairing
+    // resets it. Guarded by notes_mu_.
+    WindowLimiter notices_{nova::protocol::kMaxNoticesPerDevice, nova::protocol::kMaxNoticesPerConsole, nova::protocol::kNoticeWindowMs};
     std::map<std::string, std::int64_t> probes_;                 // device id -> last discovery.probe (mono ms), guarded by notes_mu_
     std::atomic<bool> rng_ok_{false};
 };

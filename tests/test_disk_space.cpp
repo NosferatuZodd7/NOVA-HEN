@@ -50,18 +50,6 @@ Outcome<Json> wait_for(const DiskSpaceService& s, const DiskSpaceService::Reques
         if (auto a = s.poll(r)) return *a;
 }
 
-int threads_now() {
-    int n = 0;
-    for ([[maybe_unused]] const auto& e : std::filesystem::directory_iterator("/proc/self/task")) ++n;
-    return n;
-}
-
-// A read that has answered may still be ending its thread.
-bool threads_settle_at(int n) {
-    for (int i = 0; i < 200 && threads_now() != n; ++i) std::this_thread::sleep_for(5ms);
-    return threads_now() == n;
-}
-
 }  // namespace
 
 TEST(disk_names_map_to_fixed_places) {
@@ -211,7 +199,7 @@ TEST(the_bridge_with_stuck_drives) {
         TestClient c(env.bridge());
         auto cred = c.pair(env, "desktop");
         REQUIRE(cred.has_value() && code(c.login(*cred)) == "OK");
-        const int threads = threads_now();
+        const int threads = nht::threads_now();
         CHECK_EQ(code(c.call_and_wait("storage.getSpace", {{"disk", "internal"}})), "OK");
         const auto t0 = std::chrono::steady_clock::now();
         const json stuck = {{"disk", "usb3"}};
@@ -221,9 +209,9 @@ TEST(the_bridge_with_stuck_drives) {
             if (i % 20 == 0) env.clock.advance(1000);  // the request rate limit
             c.call("storage.getSpace", stuck);
         }
-        CHECK(threads_settle_at(threads + 1));
+        CHECK(nht::threads_settle_at(threads + 1));
         c.call("storage.getSpace", {{"disk", "usb4"}});
-        CHECK(threads_settle_at(threads + 2));  // one for each stuck disk
+        CHECK(nht::threads_settle_at(threads + 2));  // one for each stuck disk
         const json internal = c.call_and_wait("storage.getSpace", {{"disk", "internal"}});
         CHECK_EQ(code(internal), "OK");
         CHECK_EQ(internal["result"]["free_bytes"], 25600);

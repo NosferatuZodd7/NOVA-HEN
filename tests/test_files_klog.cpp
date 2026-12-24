@@ -42,6 +42,11 @@ std::unique_ptr<TestClient> client(nht::Env& env, std::vector<std::string> scope
     return c;
 }
 
+Outcome<json> wait_for(const FilesService::Later& later) {
+    for (;; std::this_thread::sleep_for(std::chrono::milliseconds(1)))
+        if (auto a = later()) return *a;
+}
+
 struct Provider : IFilesProvider {
     std::vector<FileRoot> r;
     std::vector<std::string> h;
@@ -128,33 +133,33 @@ TEST(files_roots_and_listing) {
     CHECK(roots["result"]["roots"] == json::parse(R"([{"id":"sim0","available":true,"writable":false,"free_bytes":8589934592},
                                                      {"id":"usb7","available":false,"writable":false}])"));
     // The provider's hidden folder is left out; links are listed as links, never followed.
-    auto top = c->call("files.list", {{"root", "sim0"}});
+    auto top = c->call_and_wait("files.list", {{"root", "sim0"}});
     CHECK(names(top) == std::vector<std::string>({"escape-link", "inside-link", "music", "readme.txt"}));
     CHECK(top["result"]["next_cursor"].is_null());
     CHECK_EQ(top["result"]["items"][0]["type"], "symlink");
-    auto st = c->call("files.stat", {{"root", "sim0"}, {"path", "readme.txt"}});
+    auto st = c->call_and_wait("files.stat", {{"root", "sim0"}, {"path", "readme.txt"}});
     CHECK_EQ(st["result"]["type"], "file");
     CHECK_EQ(st["result"]["size"], 10);
     CHECK(st["result"].contains("mtime"));
-    CHECK_EQ(c->call("files.stat", {{"root", "sim0"}, {"path", "escape-link"}})["result"]["type"], "symlink");
-    CHECK_EQ(c->call("files.stat", {{"root", "sim0"}})["result"]["type"], "dir");
+    CHECK_EQ(c->call_and_wait("files.stat", {{"root", "sim0"}, {"path", "escape-link"}})["result"]["type"], "symlink");
+    CHECK_EQ(c->call_and_wait("files.stat", {{"root", "sim0"}})["result"]["type"], "dir");
 }
 
 TEST(files_paging) {
     nht::Env env;
     auto c = client(env, {"READ_FILES"});
     REQUIRE(c != nullptr);
-    auto p1 = c->call("files.list", {{"root", "sim0"}, {"path", "music"}, {"limit", 2}});
+    auto p1 = c->call_and_wait("files.list", {{"root", "sim0"}, {"path", "music"}, {"limit", 2}});
     CHECK(names(p1) == std::vector<std::string>({"one.flac", "three.flac"}));
     REQUIRE(p1["result"]["next_cursor"] == "2");
-    auto p2 = c->call("files.list", {{"root", "sim0"}, {"path", "music"}, {"limit", 2}, {"cursor", "2"}});
+    auto p2 = c->call_and_wait("files.list", {{"root", "sim0"}, {"path", "music"}, {"limit", 2}, {"cursor", "2"}});
     CHECK(names(p2) == std::vector<std::string>({"two.flac"}));
     CHECK(p2["result"]["next_cursor"].is_null());
-    CHECK(names(c->call("files.list", {{"root", "sim0"}, {"path", "music"}, {"cursor", "9"}})).empty());
+    CHECK(names(c->call_and_wait("files.list", {{"root", "sim0"}, {"path", "music"}, {"cursor", "9"}})).empty());
     for (json bad : {json(0), json(201), json("2")})
-        CHECK_EQ(code(c->call("files.list", {{"root", "sim0"}, {"limit", bad}})), "INVALID_REQUEST");
+        CHECK_EQ(code(c->call_and_wait("files.list", {{"root", "sim0"}, {"limit", bad}})), "INVALID_REQUEST");
     for (json bad : {json("x"), json("-1"), json(""), json(2), json("1234567890")})
-        CHECK_EQ(code(c->call("files.list", {{"root", "sim0"}, {"cursor", bad}})), "INVALID_REQUEST");
+        CHECK_EQ(code(c->call_and_wait("files.list", {{"root", "sim0"}, {"cursor", bad}})), "INVALID_REQUEST");
 }
 
 TEST(files_path_escapes_and_links) {
@@ -163,39 +168,39 @@ TEST(files_path_escapes_and_links) {
     REQUIRE(c != nullptr);
     // Lexical: rejected before the root is touched, even for an unknown root.
     for (const char* p : {"..", "../x", "music/../..", "./music", "/etc", "music/", "a//b", "a\\b", "a\nb"}) {
-        CHECK_EQ(code(c->call("files.list", {{"root", "sim0"}, {"path", p}})), "INVALID_REQUEST");
-        CHECK_EQ(code(c->call("files.stat", {{"root", "nope"}, {"path", p}})), "INVALID_REQUEST");
+        CHECK_EQ(code(c->call_and_wait("files.list", {{"root", "sim0"}, {"path", p}})), "INVALID_REQUEST");
+        CHECK_EQ(code(c->call_and_wait("files.stat", {{"root", "nope"}, {"path", p}})), "INVALID_REQUEST");
     }
-    CHECK_EQ(code(c->call("files.list", {{"root", "sim0"}, {"path", 5}})), "INVALID_REQUEST");
-    CHECK_EQ(code(c->call("files.list", json::object())), "INVALID_REQUEST");
+    CHECK_EQ(code(c->call_and_wait("files.list", {{"root", "sim0"}, {"path", 5}})), "INVALID_REQUEST");
+    CHECK_EQ(code(c->call_and_wait("files.list", json::object())), "INVALID_REQUEST");
     // Links are never followed, inside or outside the root; hidden areas look missing.
     for (const char* p : {"escape-link", "escape-link/etc", "inside-link", "inside-link/one.flac", "private",
                           "private/secret.txt", "missing", "readme.txt/x"})
-        CHECK_EQ(code(c->call("files.list", {{"root", "sim0"}, {"path", p}})), "NOT_FOUND");
+        CHECK_EQ(code(c->call_and_wait("files.list", {{"root", "sim0"}, {"path", p}})), "NOT_FOUND");
     for (const char* p : {"escape-link/etc", "inside-link/one.flac", "private", "private/secret.txt"})
-        CHECK_EQ(code(c->call("files.stat", {{"root", "sim0"}, {"path", p}})), "NOT_FOUND");
-    CHECK_EQ(code(c->call("files.list", {{"root", "sim0"}, {"path", "readme.txt"}})), "NOT_FOUND");  // not a dir
+        CHECK_EQ(code(c->call_and_wait("files.stat", {{"root", "sim0"}, {"path", p}})), "NOT_FOUND");
+    CHECK_EQ(code(c->call_and_wait("files.list", {{"root", "sim0"}, {"path", "readme.txt"}})), "NOT_FOUND");  // not a dir
     // A directory swapped for a link after pairing is refused too.
     const std::string sim = env.files.path + "/sim";
     fs::rename(sim + "/music", sim + "/music-real");
     fs::create_directory_symlink("/", sim + "/music");
-    CHECK_EQ(code(c->call("files.list", {{"root", "sim0"}, {"path", "music"}})), "NOT_FOUND");
-    CHECK_EQ(code(c->call("files.stat", {{"root", "sim0"}, {"path", "music/etc"}})), "NOT_FOUND");
-    CHECK_EQ(code(c->call("files.list", {{"root", "sim0"}, {"path", "music-real"}})), "OK");
+    CHECK_EQ(code(c->call_and_wait("files.list", {{"root", "sim0"}, {"path", "music"}})), "NOT_FOUND");
+    CHECK_EQ(code(c->call_and_wait("files.stat", {{"root", "sim0"}, {"path", "music/etc"}})), "NOT_FOUND");
+    CHECK_EQ(code(c->call_and_wait("files.list", {{"root", "sim0"}, {"path", "music-real"}})), "OK");
 }
 
 TEST(files_root_states) {
     nht::Env env;
     auto c = client(env, {"READ_FILES"});
     REQUIRE(c != nullptr);
-    CHECK_EQ(code(c->call("files.list", {{"root", "nope"}})), "NOT_FOUND");
-    CHECK_EQ(code(c->call("files.list", {{"root", "usb7"}})), "CAPABILITY_UNAVAILABLE");
-    CHECK_EQ(code(c->call("files.stat", {{"root", "usb7"}, {"path", "x"}})), "CAPABILITY_UNAVAILABLE");
+    CHECK_EQ(code(c->call_and_wait("files.list", {{"root", "nope"}})), "NOT_FOUND");
+    CHECK_EQ(code(c->call_and_wait("files.list", {{"root", "usb7"}})), "CAPABILITY_UNAVAILABLE");
+    CHECK_EQ(code(c->call_and_wait("files.stat", {{"root", "usb7"}, {"path", "x"}})), "CAPABILITY_UNAVAILABLE");
     // A mount-point root is available only while a different file system is mounted there.
     const std::string sim = env.files.path + "/sim";
     fs::create_directory(sim + "-usb7");
     env.rt->files().probe();
-    CHECK_EQ(code(c->call("files.list", {{"root", "usb7"}})), "CAPABILITY_UNAVAILABLE");
+    CHECK_EQ(code(c->call_and_wait("files.list", {{"root", "usb7"}})), "CAPABILITY_UNAVAILABLE");
     // A root that is gone (or became a link) is unavailable, and the change is announced. (The 5 s poller may
     // see a change first, so the counts are checked, not probe()'s result.)
     std::atomic<int> changed{0};
@@ -204,23 +209,24 @@ TEST(files_root_states) {
     fs::create_directory_symlink(sim + "-moved", sim);
     env.rt->files().probe();
     CHECK_EQ(changed.load(), 1);
-    CHECK_EQ(code(c->call("files.list", {{"root", "sim0"}})), "CAPABILITY_UNAVAILABLE");
+    CHECK_EQ(code(c->call_and_wait("files.list", {{"root", "sim0"}})), "CAPABILITY_UNAVAILABLE");
     fs::remove(sim);
     fs::rename(sim + "-moved", sim);
     env.rt->files().probe();
     CHECK_EQ(changed.load(), 2);
-    CHECK_EQ(code(c->call("files.list", {{"root", "sim0"}})), "OK");
+    CHECK_EQ(code(c->call_and_wait("files.list", {{"root", "sim0"}})), "OK");
 }
 
 TEST(files_free_space_moves_of_64_mib_are_announced) {
     nht::TempDir d;
-    Provider p;
+    auto provider = std::make_shared<Provider>();
+    Provider& p = *provider;
     p.r = {{"d", d.path, false}, {"gone", d.path + "/missing", false}};
     p.free = 1000ull << 20;
     EventBus bus;
     int changed = 0;
     bus.subscribe("files.roots_changed", [&](const BusEvent&) { ++changed; });
-    FilesService f(&p, d.path + "/nova", bus);
+    FilesService f(provider, d.path + "/nova", bus);
     json roots = f.roots()["roots"];
     CHECK_EQ(roots[0]["free_bytes"], 1000ull << 20);
     CHECK(!roots[1].contains("free_bytes"));  // only for an available root
@@ -323,22 +329,23 @@ TEST(files_never_show_nova_data_or_kernel_trees) {
     const std::string nova = d.path + "/nova", other = d.path + "/other";
     REQUIRE(make_dirs(nova).is_ok() && make_dirs(other + "/sub").is_ok());
     REQUIRE(write_file_atomic(nova + "/devices.json", "{}").is_ok());
-    Provider p;
+    auto provider = std::make_shared<Provider>();
+    Provider& p = *provider;
     p.r = {{"nova", nova, false}, {"parent", d.path, false}, {"inside", nova + "/x", false}, {"dev", "/dev", false},
            {"rel", "relative", false}};
     p.h = {other + "/sub"};
     EventBus bus;
-    FilesService f(&p, nova, bus);
+    FilesService f(provider, nova, bus);
     json roots = f.roots()["roots"];
     for (auto& r : roots) CHECK_EQ(r["available"], r["id"] == "parent");
-    auto top = f.list("parent", "", 0, 50).value();
+    auto top = wait_for(f.list("parent", "", 0, 50)).value();
     REQUIRE(top["items"].size() == 1);
     CHECK_EQ(top["items"][0]["name"], "other");
-    CHECK(f.list("parent", "other", 0, 50).value()["items"].empty());
-    CHECK(f.stat("parent", "nova").code() == OutcomeCode::NotFound);
-    CHECK(f.stat("parent", "nova/devices.json").code() == OutcomeCode::NotFound);
-    CHECK(f.stat("parent", "other/sub").code() == OutcomeCode::NotFound);
-    CHECK(f.list("nova", "", 0, 50).code() == OutcomeCode::Unavailable);
+    CHECK(wait_for(f.list("parent", "other", 0, 50)).value()["items"].empty());
+    CHECK(wait_for(f.stat("parent", "nova")).code() == OutcomeCode::NotFound);
+    CHECK(wait_for(f.stat("parent", "nova/devices.json")).code() == OutcomeCode::NotFound);
+    CHECK(wait_for(f.stat("parent", "other/sub")).code() == OutcomeCode::NotFound);
+    CHECK(wait_for(f.list("nova", "", 0, 50)).code() == OutcomeCode::Unavailable);
 }
 
 TEST(files_check_order_and_scopes) {
@@ -358,7 +365,7 @@ TEST(files_check_order_and_scopes) {
         CHECK(std::find(c->granted.begin(), c->granted.end(), "READ_FILES") == c->granted.end());
         REQUIRE(code(c->login(*cred)) == "OK");
         CHECK_EQ(code(c->call("files.roots")), "PERMISSION_DENIED");
-        CHECK_EQ(code(c->call("files.list", {{"root", 5}})), "PERMISSION_DENIED");  // scope before params
+        CHECK_EQ(code(c->call_and_wait("files.list", {{"root", 5}})), "PERMISSION_DENIED");  // scope before params
     }
     {  // READ_KERNEL_LOG is privileged: not granted without the (simulated) console approval.
         auto c = client(env, {"READ_FILES", "READ_KERNEL_LOG"});

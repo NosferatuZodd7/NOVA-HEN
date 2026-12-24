@@ -226,16 +226,18 @@ void register_handlers(Bridge& b) {
         return *d.files;
     };
     rpc.add("files.roots", [files](RpcContext&, const Params&) { return files().roots(); });
-    rpc.add("files.list", [files, files_path](RpcContext&, const Params& p) {
+    rpc.add("files.list", [files, files_path](RpcContext& ctx, const Params& p) {
         const std::string root = p.str("root", 64), path = files_path(p);
         const auto cursor = p.opt_str("cursor", 9);
         if (cursor && cursor->find_first_not_of("0123456789") != std::string::npos) Params::invalid("params.cursor is not a cursor of files.list");
         const std::size_t limit = p.limit();
-        return unwrap(files().list(root, path, cursor ? std::stoul(*cursor) : 0, limit));
+        ctx.later = files().list(root, path, cursor ? std::stoul(*cursor) : 0, limit);
+        return json();
     });
-    rpc.add("files.stat", [files, files_path](RpcContext&, const Params& p) {
+    rpc.add("files.stat", [files, files_path](RpcContext& ctx, const Params& p) {
         const std::string root = p.str("root", 64), path = files_path(p);
-        return unwrap(files().stat(root, path));
+        ctx.later = files().stat(root, path);
+        return json();
     });
     rpc.add("console.notify", [&b](RpcContext& ctx, const Params& p) { return b.console_notify(ctx, p.str("text", P::kMaxNoticeLength)); });
     rpc.add("discovery.probe", [&b](RpcContext& ctx, const Params&) { return b.discovery_probe(ctx); });

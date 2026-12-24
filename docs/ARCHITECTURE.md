@@ -112,9 +112,12 @@ In the order of PROTOCOL.md §3.1:
   has to wait for a disk, and `auth.pair.begin` while the console's screen takes
   the code, leave `RpcContext::later`, and the same tick, then every 10 ms, sends
   the answer; the connection goes on with other requests;
-- `storage.getSpace`: at most one detached thread per disk, for the length of
-  one `statfs()`. It holds only shared state, so one that never returns does not
-  hold up the shutdown;
+- drives (`services/drive_reads.hpp`): `storage.getSpace` has at most one detached
+  thread per disk, for the length of one `statfs()`, and `files.*` at most one per
+  root, only while it has something to read there, the check every 5 s included.
+  They hold only shared state, so one that never returns does not hold up the
+  shutdown;
+- the files poller, which starts that check and never touches a drive itself;
 - one JobManager worker thread;
 - event delivery runs on the publishing thread (job worker, connection thread or
   platform event source); connection writes are serialized per connection, and

@@ -1,4 +1,4 @@
-set(NOVA_HEN_TESTS common jobs profiles services bridge security transport files_klog disk_space)
+set(NOVA_HEN_TESTS common jobs profiles services bridge security transport files_klog stuck_drive disk_space)
 foreach(t ${NOVA_HEN_TESTS})
   add_executable(test_${t} test_${t}.cpp)
   target_link_libraries(test_${t} PRIVATE nova_hen_platform_host)
@@ -6,6 +6,7 @@ foreach(t ${NOVA_HEN_TESTS})
   nova_hen_warnings(test_${t})
   add_test(NAME ${t} COMMAND test_${t})
 endforeach()
+target_link_libraries(test_stuck_drive PRIVATE ${CMAKE_DL_LIBS})  # dlsym
 target_compile_definitions(test_bridge PRIVATE NOVA_HEN_ANNOUNCED="${NOVA_HEN_ANNOUNCED}")
 
 # Real nova::client <-> real Bridge over loopback TCP. Skipped (with a clear

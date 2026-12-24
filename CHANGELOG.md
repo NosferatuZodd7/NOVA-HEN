@@ -5,6 +5,15 @@ protocol version.
 
 ## Unreleased
 
+- Draft 1.2 `files.*`: a USB drive that stops answering no longer hangs anything (it held the connection that asked, the
+  check for new drives, and with it the stop of NOVA). Every call on a drive now runs on that drive's own thread, one at
+  most, by the mechanism of `storage.getSpace` (now `services/drive_reads.hpp`, shared by both): `files.list` and
+  `files.stat` are answered within about 2 s (`CAPABILITY_UNAVAILABLE`), the root is `available: false` until the drive
+  answers again, and another drive, `storage.getSpace`, another client and the stop of NOVA do not wait. A drive plugged
+  in while another one is stuck is announced at once. New test program `stuck_drive`: each call that can hang, two
+  drives, a drive that comes back, stopping meanwhile. Still **off** by default and turned on nowhere:
+  `features.files` waits for the maintainer's review, then for HARDWARE_TEST_PLAN.md A14. **Build verified and host
+  tests only**.
 - New test program `two_apps`: two NOVA-SDK clients, a PC app and a TV app, on one `nova-bridge-host` at the same time.
   One leaves or is cut off and the other goes on; NOVA starts again or is replaced by another build and both come back
   without a code; forgetting one leaves the other; two pairings begun at the same moment. Host only.

@@ -5,13 +5,13 @@
 
 #include <chrono>
 #include <cstdint>
-#include <map>
 #include <memory>
 #include <optional>
 #include <string>
 
 #include "nova_hen/common/logging.hpp"
 #include "nova_hen/platform/interfaces.hpp"
+#include "nova_hen/services/drive_reads.hpp"
 
 namespace nova::hen {
 
@@ -30,14 +30,18 @@ std::string disk_place(const std::string& disk);
 // file system that answered is mounted exactly at `place`: with no disk there, statfs() answers for the parent's.
 Outcome<Json> disk_space_result(const std::string& disk, const std::string& place, int err, const DiskStat& s);
 
-// Never blocks: a request starts a read, or joins the one its disk has, and is asked again until it has an answer.
-// So a drive that never answers holds one thread (its read) and no connection, no other disk and no shutdown.
+// Never blocks (DriveReads): a request starts a read, or joins the one its disk has, and is asked again until it has an
+// answer.
 class DiskSpaceService {
+    struct Answer {  // of one statfs()
+        int err = 0;
+        DiskStat stat;
+    };
+
 public:
     struct Request {
         std::string disk;
-        std::uint64_t seen = 0;  // the disk's finished reads when this one was made
-        std::chrono::steady_clock::time_point until;
+        DriveReads<Answer>::Request read;
     };
     DiskSpaceService(std::shared_ptr<IDisksProvider> provider, bool enabled, Logger& log,
                      std::chrono::milliseconds max_wait = std::chrono::seconds(2));
@@ -48,12 +52,10 @@ public:
     std::optional<Outcome<Json>> poll(const Request& r) const;
 
 private:
-    struct Slot;  // one per disk; shared with its read, which may outlive the service
     std::shared_ptr<IDisksProvider> provider_;
     bool enabled_;
     Logger& log_;
-    std::chrono::milliseconds max_wait_;
-    std::map<std::string, std::shared_ptr<Slot>> slots_;  // fixed after the constructor
+    DriveReads<Answer> reads_;
 };
 
 }  // namespace nova::hen

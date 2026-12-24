@@ -207,6 +207,7 @@ directory a default FTP server does not serve. Guidance: do not run an open FTP
 | profile used to widen exposure | profiles may only set `logging.level`, `plugins.autoload`, `telemetry.poll_interval_ms`; strict validation; snapshot/rollback | `profiles: profiles_cannot_touch_security_or_bridge`, `rollback_when_hook_fails` |
 | path traversal | storage only through allow-listed roots; update packages and manifests reject absolute paths and `..` | `services: storage_only_allow_listed_roots`, `update_rejects_path_escape_and_bad_manifest` |
 | reading outside a files root (draft 1.2, `files.*`) | lexical path check (`..`, `.`, absolute, empty segments, backslash, unsafe characters -> `INVALID_REQUEST`); then every component `lstat()`ed, a symbolic link never followed (only shown as `symlink`), the result equal to its `realpath()`, the listed directory opened with `O_NOFOLLOW` and compared (device, inode) with what was checked; NOVA's data directory, `/dev`, `/proc`, `/sys`, `/kern` and the activators' folders hidden (`NOT_FOUND`, left out of listings); roots that are links or (USB) not a mounted file system are unavailable; metadata only, no file bytes | `files_klog: files_path_escapes_and_links`, `files_never_show_nova_data_or_kernel_trees`, `files_root_states` (console roots: build verified only, needs hardware test) |
+| a drive that stops answering (draft 1.2, `files.*`) | every call on a drive on that drive's own thread, one at a time, holding only shared state; about 2 s per request, then `CAPABILITY_UNAVAILABLE` and a root that is not available; requests nobody waits for any more are dropped | `stuck_drive`: each call that can hang, two drives, a drive that comes back, stopping meanwhile, the whole Bridge with two clients (console drives: build verified only, needs hardware test) |
 | over-broad file or kernel-log access (draft 1.2) | `READ_FILES` is opt-in (in no default, granted only when requested); `READ_KERNEL_LOG` is privileged, so never granted on a console today; the klog relay is a client of the activator's service on 127.0.0.1 only, starts only on the first authorized `klog.read`, keeps a bounded ring (2000 lines, 512 bytes each) and cleans every line (UTF-8 repaired, control and bidi characters removed) | `files_klog: files_check_order_and_scopes`, `klog_ring_overflow_and_cursors`, `klog_service_absent`, `klog_through_the_bridge` |
 | tampered update package | SHA-256 of every staged copy checked against the manifest before an atomic rename; previous version kept | `services: update_verify_failure_leaves_current_untouched`, `update_stage_verify_and_keep_previous` |
 | a second copy of NOVA on the same data (sent again with another port or address in the config) overwriting `devices.json` | an exclusive lock on `.lock` in the data directory, taken before anything is read or written; the second copy ends at once. A NOVA from before this lock does not hold it | `services: second_copy_on_the_same_data_leaves_everything_alone` (console: build verified only) |
@@ -236,13 +237,19 @@ directory a default FTP server does not serve. Guidance: do not run an open FTP
   codes, not on patience: guessing for days is noisy, not impossible. A TV that
   shows no toast (notifications off, during a game) makes pairing fail for the
   user, not for an attacker who only guesses.
-- **Blocks draft 1.2 files:** a USB drive that stops answering is not handled.
-  `statfs()`, `lstat()`, `opendir()` and `readdir()` on it have no time limit:
-  one that hangs holds the thread that asked, and the thread that looks for
-  drives, which NOVA waits for when it stops. `features.files` stays off, in
-  tests too, until those reads have a 2 s limit, at most one stuck read per
-  disk that holds up no other, and a clean stop meanwhile, by the mechanism
-  draft 1.2 `storage.getSpace` has.
+- Draft 1.2 files, a USB drive that stops answering: `lstat()`, `realpath()`,
+  `open()`, `opendir()`, `readdir()` and `statfs()` on it cannot be interrupted.
+  Every one runs on a thread of its drive, at most one per drive, by the
+  mechanism of `storage.getSpace` (`services/drive_reads.hpp`): a request is
+  answered within about 2 s, the drive's root is then `available: false` until
+  the drive answers a later check, and another drive, another request, another
+  client and the stop of NOVA do not wait. What is left: the stuck thread itself
+  stays until the call returns, two for a drive that `storage.getSpace` is asked
+  about too; whether a console can end the NOVA process while a call is stuck in
+  its kernel is not known (only a hardware test can tell); and a drive that is
+  only slow looks like a stuck one, so a folder that takes over 2 s to list is
+  never listed. Host tests only (`stuck_drive`). **`features.files` stays off
+  everywhere, waiting for the maintainer's review**, and then for a hardware test.
 - The free space of NOVA's own data directory (health check, storage service)
   is read without that limit too. Low priority: it is the console's own disk.
 - Draft 1.2 files: a check-then-use race remains between the per-component

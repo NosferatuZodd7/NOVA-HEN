@@ -49,14 +49,31 @@ bool showable(const std::string& n) {
 
 const char* kNotFound = "no such entry in this root";  // the same answer for missing, hidden, linked or outside
 
+std::string not_available(const std::string& root) { return "root " + root + " is not available now"; }
+
 }  // namespace
 
-struct FilesService::Found {
-    std::string full;
-    struct stat st {};
+class FilesService::Disk {
+public:
+    Disk(std::shared_ptr<IFilesProvider> provider, std::string nova_dir);
+    json look(const FileRoot& def) const;  // {available, free_bytes?}
+    Outcome<json> list(const FileRoot& def, const std::string& path, std::size_t offset, std::size_t limit) const;
+    Outcome<json> stat(const FileRoot& def, const std::string& path) const;
+
+private:
+    struct Found {
+        std::string full;
+        struct stat st {};
+    };
+    std::string real_root(const FileRoot& def) const;  // its realpath; empty: not available
+    bool hidden_path(const std::string& p) const;
+    Outcome<Found> resolve(const FileRoot& def, const std::string& path) const;
+
+    std::shared_ptr<IFilesProvider> provider_;
+    std::vector<std::string> hidden_;
 };
 
-FilesService::FilesService(IFilesProvider* provider, std::string nova_dir, EventBus& bus) : provider_(provider), bus_(bus) {
+FilesService::Disk::Disk(std::shared_ptr<IFilesProvider> provider, std::string nova_dir) : provider_(std::move(provider)) {
     std::vector<std::string> hide(std::begin(kKernelTrees), std::end(kKernelTrees));
     hide.push_back(std::move(nova_dir));
     if (provider_)
@@ -64,17 +81,18 @@ FilesService::FilesService(IFilesProvider* provider, std::string nova_dir, Event
     for (auto& h : hide) {
         if (h.empty() || h[0] != '/') continue;
         hidden_.push_back(h);
-        std::string r = real_path(h);  // also its resolved form, when it exists
+        std::string r = real_path(h);  // also its resolved form, when it exists (on the console's own disk)
         if (!r.empty() && r != h) hidden_.push_back(r);
     }
+}
+
+FilesService::FilesService(std::shared_ptr<IFilesProvider> provider, std::string nova_dir, EventBus& bus,
+                           std::chrono::milliseconds max_wait)
+    : provider_(std::move(provider)), bus_(bus), disk_(std::make_shared<const Disk>(provider_, std::move(nova_dir))), reads_(max_wait) {
     if (provider_ && provider_->support().supported)
-        for (auto& def : provider_->roots()) {
-            Root r{def, {}, false, {}, {}};
-            r.available = check(r);  // first state: no event
-            measure(r);
-            r.reported = r.free;
-            roots_.push_back(r);
-        }
+        for (auto& def : provider_->roots()) roots_.push_back({def, false, {}, {}});
+    look(false);  // first state: no event
+    for (auto& r : roots_) r.reported = r.free;
 }
 
 FilesService::~FilesService() { stop(); }
@@ -84,51 +102,67 @@ ProviderSupport FilesService::support() const {
     return provider_->support();
 }
 
-bool FilesService::hidden_path(const std::string& p) const {
+bool FilesService::Disk::hidden_path(const std::string& p) const {
     for (const auto& h : hidden_)
         if (is_within(h, p)) return true;
     return false;
 }
 
-bool FilesService::check(Root& r) const {
+std::string FilesService::Disk::real_root(const FileRoot& def) const {
     struct stat st {};
     // The root itself must be an absolute path to a real directory, not a link to one.
-    if (r.def.path.empty() || r.def.path[0] != '/' || ::lstat(r.def.path.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) return false;
-    if (r.def.mount_point) {  // st_dev instead of getmntinfo: plain POSIX, and it sees a drive come and go
+    if (def.path.empty() || def.path[0] != '/' || ::lstat(def.path.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) return {};
+    if (def.mount_point) {  // st_dev instead of getmntinfo: plain POSIX, and it sees a drive come and go
         struct stat parent {};
-        if (::lstat(parent_dir(r.def.path).c_str(), &parent) != 0 || parent.st_dev == st.st_dev) return false;
+        if (::lstat(parent_dir(def.path).c_str(), &parent) != 0 || parent.st_dev == st.st_dev) return {};
     }
-    r.real = real_path(r.def.path);
-    return !r.real.empty() && !hidden_path(r.real) && !hidden_path(r.def.path);
+    std::string real = real_path(def.path);
+    return real.empty() || hidden_path(real) || hidden_path(def.path) ? std::string() : real;
 }
 
-void FilesService::measure(Root& r) const {
-    r.free = r.available && provider_ ? provider_->free_bytes(r.real) : std::nullopt;
+json FilesService::Disk::look(const FileRoot& def) const {
+    const std::string real = real_root(def);
+    json o = {{"available", !real.empty()}};
+    if (!real.empty())
+        if (const auto free = provider_->free_bytes(real)) o["free_bytes"] = *free;
+    return o;
 }
 
-bool FilesService::probe() {
-    std::vector<Root> copy;
-    {
-        std::lock_guard<std::mutex> lk(mu_);
-        copy = roots_;
+bool FilesService::look(bool announce) {
+    std::unique_lock<std::mutex> lk(mu_);
+    std::vector<std::pair<std::size_t, Reads::Request>> asked;
+    for (std::size_t i = 0; i < roots_.size(); ++i)
+        asked.emplace_back(i, reads_.begin(roots_[i].def.id, "look", [disk = disk_, def = roots_[i].def] {
+                               return Outcome<json>::ok(disk->look(def));
+                           }));
+    bool any = false;
+    for (;;) {
+        bool changed = false;
+        for (auto it = asked.begin(); it != asked.end();) {
+            const auto a = it->second.poll();
+            if (!a) {
+                ++it;
+                continue;
+            }
+            Root& r = roots_[it->first];
+            const json o = *a ? a->value() : json{{"available", false}};  // no answer: not available
+            const bool was = r.available;
+            r.available = o["available"];
+            r.free = o.contains("free_bytes") ? std::optional<std::uint64_t>(o["free_bytes"]) : std::nullopt;
+            const bool moved = r.free.has_value() != r.reported.has_value() ||
+                               (r.free && (*r.free > *r.reported ? *r.free - *r.reported : *r.reported - *r.free) >= kFreeSpaceStep);
+            changed = changed || was != r.available || moved;
+            it = asked.erase(it);
+        }
+        if (changed && announce) {
+            for (auto& r : roots_) r.reported = r.free;
+            lk.unlock();
+            bus_.publish(BusEvent{"files.roots_changed"});
+            lk.lock();
+        }
+        any = any || changed;
+        if (asked.empty() || cv_.wait_for(lk, std::chrono::milliseconds(10), [this] { return stopping_; })) return any;
     }
-    bool changed = false;
-    for (auto& r : copy) {
-        const bool was = r.available;
-        r.available = check(r);
-        measure(r);
-        const bool moved = r.free.has_value() != r.reported.has_value() ||
-                           (r.free && (*r.free > *r.reported ? *r.free - *r.reported : *r.reported - *r.free) >= kFreeSpaceStep);
-        changed = changed || was != r.available || moved;
-    }
-    if (changed)
-        for (auto& r : copy) r.reported = r.free;
-    {
-        std::lock_guard<std::mutex> lk(mu_);
-        roots_ = std::move(copy);
-    }
-    if (changed) bus_.publish(BusEvent{"files.roots_changed"});
-    return changed;
 }
 
 void FilesService::start(std::int64_t poll_ms) {
@@ -137,7 +171,9 @@ void FilesService::start(std::int64_t poll_ms) {
     stopping_ = false;
     poller_ = std::thread([this, poll_ms] {
         std::unique_lock<std::mutex> l(mu_);
-        while (!cv_.wait_for(l, std::chrono::milliseconds(poll_ms), [this] { return stopping_; })) {
+        auto next = std::chrono::steady_clock::now() + std::chrono::milliseconds(poll_ms);
+        while (!cv_.wait_until(l, next, [this] { return stopping_; })) {
+            next += std::chrono::milliseconds(poll_ms);  // from start to start: a stuck drive makes no check later
             l.unlock();
             probe();
             l.lock();
@@ -165,19 +201,35 @@ json FilesService::roots() const {
     return {{"roots", arr}};
 }
 
-Outcome<FilesService::Found> FilesService::resolve(const std::string& root_id, const std::string& path) const {
-    using R = Outcome<Found>;
-    Root r;
+FilesService::Later FilesService::read(const std::string& root, const std::string& what,
+                                       std::function<Outcome<json>(const FileRoot&)> fn) {
+    auto now = [](Outcome<json> o) { return [o] { return std::optional<Outcome<json>>(o); }; };
+    FileRoot def;
     {
         std::lock_guard<std::mutex> lk(mu_);
-        auto it = std::find_if(roots_.begin(), roots_.end(), [&](const Root& x) { return x.def.id == root_id; });
-        if (it == roots_.end()) return R::not_found("unknown root");
-        r = *it;
+        auto it = std::find_if(roots_.begin(), roots_.end(), [&](const Root& x) { return x.def.id == root; });
+        if (it == roots_.end()) return now(Outcome<json>::not_found("unknown root"));
+        if (!it->available) return now(Outcome<json>::unavailable(not_available(root)));
+        def = it->def;
     }
-    if (!r.available || !check(r)) return R::unavailable("root " + root_id + " is not available now");
+    return [r = reads_.begin(root, what, [def, fn = std::move(fn)] { return fn(def); })] { return r.poll(); };
+}
+
+FilesService::Later FilesService::list(const std::string& root, const std::string& path, std::size_t offset, std::size_t limit) {
+    return read(root, "list " + std::to_string(offset) + " " + std::to_string(limit) + " " + path,
+                [disk = disk_, path, offset, limit](const FileRoot& def) { return disk->list(def, path, offset, limit); });
+}
+
+FilesService::Later FilesService::stat(const std::string& root, const std::string& path) {
+    return read(root, "stat " + path, [disk = disk_, path](const FileRoot& def) { return disk->stat(def, path); });
+}
+
+Outcome<FilesService::Disk::Found> FilesService::Disk::resolve(const FileRoot& def, const std::string& path) const {
+    using R = Outcome<Found>;
+    const std::string real = real_root(def);
     Found f;
-    f.full = r.real;
-    if (::lstat(f.full.c_str(), &f.st) != 0) return R::unavailable("root " + root_id + " is not available now");
+    f.full = real;
+    if (real.empty() || ::lstat(f.full.c_str(), &f.st) != 0) return R::unavailable(not_available(def.id));
     // Component by component with lstat: a symbolic link is never followed; only the last one may be one (stat).
     for (std::size_t i = 0; i < path.size();) {
         std::size_t j = std::min(path.find('/', i), path.size());
@@ -189,12 +241,12 @@ Outcome<FilesService::Found> FilesService::resolve(const std::string& root_id, c
     }
     // Nothing in between was a link (or became one): the resolved path is the path itself, inside the root.
     const std::string checked = S_ISLNK(f.st.st_mode) ? parent_dir(f.full) : f.full;
-    if (real_path(checked) != checked || !is_within(r.real, f.full)) return R::not_found(kNotFound);
+    if (real_path(checked) != checked || !is_within(real, f.full)) return R::not_found(kNotFound);
     return R::ok(f);
 }
 
-Outcome<json> FilesService::list(const std::string& root, const std::string& path, std::size_t offset, std::size_t limit) const {
-    auto f = resolve(root, path);
+Outcome<json> FilesService::Disk::list(const FileRoot& def, const std::string& path, std::size_t offset, std::size_t limit) const {
+    auto f = resolve(def, path);
     if (!f) return Outcome<json>::from(f);
     const Found& d = f.value();
     if (!S_ISDIR(d.st.st_mode)) return Outcome<json>::not_found(kNotFound);  // also a link: never listed through
@@ -238,8 +290,8 @@ Outcome<json> FilesService::list(const std::string& root, const std::string& pat
     return Outcome<json>::ok(std::move(out));
 }
 
-Outcome<json> FilesService::stat(const std::string& root, const std::string& path) const {
-    auto f = resolve(root, path);
+Outcome<json> FilesService::Disk::stat(const FileRoot& def, const std::string& path) const {
+    auto f = resolve(def, path);
     if (!f) return Outcome<json>::from(f);
     return Outcome<json>::ok(entry(path.empty() ? "" : path.substr(path.rfind('/') + 1), f.value().st));
 }

@@ -37,6 +37,18 @@ struct TempDir {
     }
 };
 
+inline int threads_now() {
+    int n = 0;
+    for ([[maybe_unused]] const auto& e : std::filesystem::directory_iterator("/proc/self/task")) ++n;
+    return n;
+}
+
+// A read that has answered may still be ending its thread.
+inline bool threads_settle_at(int n) {
+    for (int i = 0; i < 200 && threads_now() != n; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    return threads_now() == n;
+}
+
 inline std::string fixture_path() { return std::string(NOVA_HEN_SOURCE_DIR) + "/fixtures/host/default.json"; }
 
 struct InProcConn : nova::hen::bridge::IConnection {

@@ -154,7 +154,7 @@ Outcome<std::unique_ptr<Runtime>> Runtime::create(Platform platform, RuntimeOpti
     const bool console = r.platform_.info->platform_id() != "host";
     if (r.platform_.files && !features.files && console) r.platform_.files = std::make_unique<FilesOff>();
     if (r.platform_.discovery && !features.discovery && console) r.platform_.discovery = std::make_unique<DiscoveryOff>();
-    r.files_ = std::make_unique<FilesService>(r.platform_.files.get(), dir, r.bus_);
+    r.files_ = std::make_unique<FilesService>(r.platform_.files, dir, r.bus_);
     r.klog_ = std::make_unique<KlogRelay>(r.platform_.klog.get(), *r.clock_);
     r.disks_ = std::make_unique<DiskSpaceService>(r.platform_.disks, features.disk_space, *r.log_);
     bridge::BridgeDeps deps{*r.clock_,   *r.log_,      r.bus_,       *r.config_, r.platform_, *r.jobs_,

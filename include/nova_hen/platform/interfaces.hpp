@@ -181,7 +181,8 @@ public:
     virtual ProviderSupport support() const = 0;
     virtual std::vector<FileRoot> roots() const = 0;
     virtual std::vector<std::string> hidden() const = 0;  // absolute paths, e.g. the activators' folders
-    // Free bytes of the file system holding `path` (an available root's real path); empty when unknown.
+    // Free bytes of the file system holding `path` (an available root's real path); empty when unknown. As
+    // IDisksProvider::stat_place: may never return, runs off the Bridge's threads and may outlive the Bridge.
     virtual std::optional<std::uint64_t> free_bytes(const std::string& path) const {
         (void)path;
         return std::nullopt;
@@ -271,7 +272,7 @@ struct Platform {
     std::unique_ptr<IHenProvider> hen;
     std::unique_ptr<IEventSource> events;
     std::unique_ptr<INotifier> notifier;
-    std::unique_ptr<IFilesProvider> files;  // null: files.read unsupported
+    std::shared_ptr<IFilesProvider> files;  // null: files.read unsupported; shared with a read in progress
     std::unique_ptr<IKlogProvider> klog;    // null: klog.read unsupported
     std::unique_ptr<IDiscoveryProvider> discovery;  // null: discovery.probe unsupported
     std::shared_ptr<IDisksProvider> disks;          // null: storage.space unsupported; shared with a read in progress

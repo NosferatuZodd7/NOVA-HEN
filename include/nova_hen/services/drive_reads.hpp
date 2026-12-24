@@ -19,8 +19,8 @@
 namespace nova::hen {
 
 // Never blocks: begin() hands a read to its drive's thread, and the request is asked again until it has an answer. A
-// drive has one thread at most, only while it has reads, and takes them in order. So one that never answers holds that
-// thread and no connection, no other drive and no shutdown.
+// drive has one thread at most, only while it has reads, and takes them in order (`first` ones before the rest). So one
+// that never answers holds that thread and no connection, no other drive and no shutdown.
 template <class T>
 class DriveReads {
     using Clock = std::chrono::steady_clock;
@@ -60,8 +60,9 @@ public:
     explicit DriveReads(std::chrono::milliseconds max_wait) : max_wait_(max_wait) {}
 
     // `read` runs on a detached thread and may never return: it holds only what it shares. A request that finds the same
-    // `what` waiting or being read on this drive shares its answer.
-    Request begin(const std::string& drive, const std::string& what, Read read) {
+    // `what` waiting or being read on this drive shares its answer. `first`: before all that wait, so that only the read
+    // in progress delays it.
+    Request begin(const std::string& drive, const std::string& what, Read read, bool first = false) {
         std::shared_ptr<Drive> d;
         {
             std::lock_guard<std::mutex> lk(mu_);
@@ -80,7 +81,7 @@ public:
         auto e = std::make_shared<Entry>(Entry{what, std::move(read), until, std::nullopt});
         if (!asked.empty()) {  // those nobody waits for any more go, so that a stuck drive piles up nothing
             asked.erase(std::remove_if(asked.begin() + 1, asked.end(), [&](const auto& w) { return w->until <= now; }), asked.end());
-            asked.push_back(e);
+            asked.insert(first ? asked.begin() + 1 : asked.end(), e);
             return Request(d, e, until);
         }
         asked.push_back(e);

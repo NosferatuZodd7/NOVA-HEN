@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Draft 1.2 files.* with a drive that stops answering, on the SIMULATED host. The calls NOVA makes on a drive are defined
-// again here, for this program only: the chosen one, at the chosen place, does not return until release().
+// again here, for this program only: the chosen one, at the chosen place, does not return until release(), or is slow.
 #include <dirent.h>
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -29,6 +29,7 @@ namespace {
 
 std::atomic<bool> g_stuck{false};
 std::atomic<int> g_held{0};
+std::atomic<int> g_slow_ms{0};  // not 0: the chosen call only takes this long
 std::mutex g_mu;  // guards the two names
 std::string g_call, g_path;
 
@@ -52,7 +53,8 @@ void gate(const char* call, const std::string& path) {
         if (call != g_call || path != g_path) return;
         ++g_held;
     }
-    while (g_stuck) std::this_thread::sleep_for(1ms);
+    if (g_slow_ms) std::this_thread::sleep_for(std::chrono::milliseconds(g_slow_ms));
+    while (g_stuck && !g_slow_ms) std::this_thread::sleep_for(1ms);
     --g_held;
 }
 
@@ -209,6 +211,27 @@ TEST(any_call_on_a_drive_may_never_return) {
         CHECK(wait_for(f.list("usb0", "dir", 0, 50)).is_ok());
         if (nht::failures() != failures) std::fprintf(stderr, "  case: %s at the drive's \"%s\"\n", c.call, c.where);
     }
+}
+
+// More work waits for the drive than fits in the time limit, but it answers: the check goes ahead of that work.
+TEST(a_busy_drive_stays_available) {
+    Drives d;
+    FilesService f(d.provider, d.d.path + "/nova", d.bus, 2000ms);
+    g_slow_ms = 700;
+    stick("opendir", d.a + "/dir");
+    std::vector<FilesService::Later> lists;
+    for (std::size_t i = 0; i < 10; ++i) lists.push_back(f.list("usb0", "dir", i, 50));
+    CHECK(soon([] { return g_held == 1; }));
+    CHECK(!f.probe());  // no news
+    CHECK(available(f, 0) && available(f, 1));
+    CHECK_EQ(d.changed.load(), 0);
+
+    g_slow_ms = 0;  // now it is stuck, with as much work waiting
+    for (std::size_t i = 10; i < 20; ++i) lists.push_back(f.list("usb0", "dir", i, 50));
+    CHECK(soon([] { return g_held == 1; }));
+    CHECK(f.probe());
+    CHECK(!available(f, 0) && available(f, 1));
+    CHECK(release());
 }
 
 // The parent of a mount point is looked at too (USB drives on a console).

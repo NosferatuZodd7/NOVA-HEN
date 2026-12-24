@@ -136,7 +136,7 @@ bool FilesService::look(bool announce) {
     for (std::size_t i = 0; i < roots_.size(); ++i)
         asked.emplace_back(i, reads_.begin(roots_[i].def.id, "look", [disk = disk_, def = roots_[i].def] {
                                return Outcome<json>::ok(disk->look(def));
-                           }));
+                           }, /*first=*/true));  // behind the requests, a drive that is only busy would look stuck
     bool any = false;
     for (;;) {
         bool changed = false;

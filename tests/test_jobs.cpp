@@ -92,6 +92,34 @@ TEST(idempotency_key_returns_same_job) {
     CHECK(c.job_id != a.job_id);
 }
 
+// PROTOCOL.md §7: a cancellation is not kept on disk, so after a crash before the job stopped it runs again.
+TEST(a_cancelled_job_runs_again_after_a_crash) {
+    nht::TempDir d;
+    const std::string path = d.path + "/jobs.json", crashed = d.path + "/crashed.json";
+    EventBus bus;
+    ManualClock clock;
+    std::atomic<bool> inside{false}, go{false};
+    JobManager jm(bus, clock, path);
+    jm.register_kind("k", [&](JobContext&) {
+        inside = true;
+        while (!go) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return Outcome<json>::ok(json::object());
+    }, true);
+    jm.start();
+    const std::string id = jm.submit("k", json::object()).value().job_id;
+    while (!inside) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    CHECK(jm.cancel(id) == CancelResult::CancelRequested);
+    const bool copied = copy_file(path, crashed).is_ok();  // what a crash now would leave
+    go = true;
+    REQUIRE(copied);
+    JobManager next(bus, clock, crashed);
+    next.register_kind("k", [](JobContext&) { return Outcome<json>::ok(json::object()); }, true);
+    next.start();
+    const auto again = next.wait(id, 5000);
+    REQUIRE(again.has_value());
+    CHECK(again->state == JobState::Completed);
+}
+
 TEST(persistence_requeues_recoverable_and_fails_others) {
     nht::TempDir d;
     const std::string path = d.path + "/jobs.json";

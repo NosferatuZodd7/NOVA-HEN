@@ -126,6 +126,7 @@ public:
     virtual ~IStorageProvider() = default;
     virtual ProviderSupport support() const = 0;
     virtual std::vector<StorageRoot> roots() const = 0;
+    // May never return, as IDisksProvider::stat_place.
     virtual Outcome<std::uint64_t> free_bytes(const std::string& root_id) const = 0;
 };
 
@@ -264,7 +265,7 @@ struct Platform {
     std::unique_ptr<IGameContextProvider> games;
     std::unique_ptr<IProcessObserver> processes;
     std::unique_ptr<IPluginProvider> plugins;
-    std::unique_ptr<IStorageProvider> storage;
+    std::shared_ptr<IStorageProvider> storage;  // shared with a read in progress
     std::unique_ptr<ICaptureProvider> capture;
     std::unique_ptr<ITelemetryProvider> telemetry;
     std::unique_ptr<IUpdateProvider> updates;

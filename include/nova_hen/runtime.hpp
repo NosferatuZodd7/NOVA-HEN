@@ -9,6 +9,7 @@
 
 #include "nova_hen/bridge/bridge.hpp"
 #include "nova_hen/bridge/server.hpp"
+#include "nova_hen/services/drive_reads.hpp"
 #include "nova_hen/services/recovery.hpp"
 #include "nova_hen/services/updates.hpp"
 
@@ -65,6 +66,7 @@ private:
     std::unique_ptr<ProfileManager> profiles_;
     std::unique_ptr<PluginManager> plugins_;
     std::unique_ptr<TelemetryService> telemetry_;
+    DriveReads<std::uint64_t> data_dir_reads_{std::chrono::seconds(2)};  // the health check's
     std::unique_ptr<DiagnosticsManager> diagnostics_;
     std::unique_ptr<GameContextService> games_;
     std::unique_ptr<UpdateStager> updates_;

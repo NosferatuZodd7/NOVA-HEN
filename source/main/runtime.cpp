@@ -3,6 +3,9 @@
 
 #include <unistd.h>
 
+#include <chrono>
+#include <thread>
+
 #include "nova_hen/common/compatibility.hpp"
 #include "nova_hen/common/fs.hpp"
 
@@ -126,7 +129,11 @@ Outcome<std::unique_ptr<Runtime>> Runtime::create(Platform platform, RuntimeOpti
                                             : HealthCheck{"recovery", HealthStatus::Ok, "clean start"};
     });
     diag.add_check([self] {
-        auto free = self->platform_.storage->free_bytes("nova-data");
+        // As for any other drive: a disk that does not answer costs whoever asks 2 s at most.
+        const auto ask = self->data_dir_reads_.begin("nova-data", "free", [s = self->platform_.storage] { return s->free_bytes("nova-data"); });
+        auto answer = ask.poll();
+        for (; !answer; answer = ask.poll()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        const auto& free = *answer;
         if (!free) return HealthCheck{"storage", HealthStatus::Degraded, "free space unknown: " + free.message()};
         return free.value() < (16u << 20) ? HealthCheck{"storage", HealthStatus::Failing, "less than 16 MiB free in data dir"}
                                           : HealthCheck{"storage", HealthStatus::Ok, "data dir has free space"};

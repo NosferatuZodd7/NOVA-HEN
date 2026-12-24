@@ -14,6 +14,8 @@ protocol version.
   drives, a drive that comes back, stopping meanwhile. Still **off** by default and turned on nowhere:
   `features.files` waits for the maintainer's review, then for HARDWARE_TEST_PLAN.md A14. **Build verified and host
   tests only**.
+- The health check of the data directory's free space has the same limit: about 2 s, then `degraded` (`free space
+  unknown: the disk does not answer`), and the stop of NOVA does not wait for the disk. **Host tests only**.
 - New test program `two_apps`: two NOVA-SDK clients, a PC app and a TV app, on one `nova-bridge-host` at the same time.
   One leaves or is cut off and the other goes on; NOVA starts again or is replaced by another build and both come back
   without a code; forgetting one leaves the other; two pairings begun at the same moment. Host only.

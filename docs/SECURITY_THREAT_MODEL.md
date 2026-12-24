@@ -250,8 +250,13 @@ directory a default FTP server does not serve. Guidance: do not run an open FTP
   only slow looks like a stuck one, so a folder that takes over 2 s to list is
   never listed. Host tests only (`stuck_drive`). **`features.files` stays off
   everywhere, waiting for the maintainer's review**, and then for a hardware test.
-- The free space of NOVA's own data directory (health check, storage service)
-  is read without that limit too. Low priority: it is the console's own disk.
+- The free space of NOVA's own data directory (health check) is read the same
+  way: a disk that does not answer costs each `system.getHealth`,
+  `diagnostics.getHealth` and diagnostics report about 2 s on the thread that
+  asks, and the check then says `degraded`. NOVA's own files on that disk
+  (`config.json`, `devices.json`, the log) are read and written with no limit:
+  with the console's own disk stuck, NOVA does not work, and neither does the
+  console.
 - Draft 1.2 files: a check-then-use race remains between the per-component
   `lstat()` checks and `lstat()`/`opendir()` of the final entry. A local
   process that swaps a directory for a link in that window could at most make

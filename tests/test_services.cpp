@@ -318,6 +318,49 @@ TEST(listener_reopens_after_a_failure_and_reports_degraded_meanwhile) {
     rt.stop();
 }
 
+// The disk with NOVA's own data stops answering: the health says so after 2 s, and NOVA still stops.
+TEST(a_stuck_data_directory_is_reported_and_stops_nothing) {
+    struct Stuck : IStorageProvider {
+        std::atomic<bool> released{false};
+        mutable std::atomic<int> running{0};
+        ProviderSupport support() const override { return {true, true, {}}; }
+        std::vector<StorageRoot> roots() const override { return {}; }
+        Outcome<std::uint64_t> free_bytes(const std::string&) const override {
+            ++running;
+            while (!released) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            --running;
+            return Outcome<std::uint64_t>::ok(1ull << 30);
+        }
+    };
+    auto disk = std::make_shared<Stuck>();
+    nht::TempDir d;
+    Platform p = host_platform(d.path);
+    p.storage = disk;
+    RuntimeOptions o;
+    o.data_dir = d.path;
+    auto made = Runtime::create(std::move(p), o);
+    REQUIRE(made.is_ok());
+    auto storage = [&] {
+        const json h = made.value()->diagnostics().health();
+        for (const auto& c : h["checks"])
+            if (c["id"] == "storage") return c;
+        return json();
+    };
+    using Clock = std::chrono::steady_clock;
+    const auto t0 = Clock::now();
+    CHECK(storage() == json({{"id", "storage"}, {"status", "degraded"}, {"message", "free space unknown: the disk does not answer"}}));
+    CHECK(storage()["status"] == "degraded");
+    CHECK(Clock::now() - t0 < std::chrono::seconds(8));
+    CHECK_EQ(disk->running.load(), 1);  // one read, however often it is asked
+    const auto t1 = Clock::now();
+    made.value().reset();
+    CHECK(Clock::now() - t1 < std::chrono::seconds(4));
+    CHECK_EQ(disk->running.load(), 1);  // NOVA is gone, the call is not
+    disk->released = true;
+    for (int i = 0; i < 500 && disk->running; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK_EQ(disk->running.load(), 0);
+}
+
 TEST(telemetry_quality_is_explicit) {
     nht::TempDir d;
     Platform p = host_platform(d.path);

@@ -201,7 +201,6 @@ TEST(the_bridge_with_stuck_drives) {
         REQUIRE(cred.has_value() && code(c.login(*cred)) == "OK");
         const int threads = nht::threads_now();
         CHECK_EQ(code(c.call_and_wait("storage.getSpace", {{"disk", "internal"}})), "OK");
-        const auto t0 = std::chrono::steady_clock::now();
         const json stuck = {{"disk", "usb3"}};
         c.call("storage.getSpace", stuck);
         CHECK(c.response("r-5").is_null());
@@ -210,6 +209,7 @@ TEST(the_bridge_with_stuck_drives) {
             c.call("storage.getSpace", stuck);
         }
         CHECK(nht::threads_settle_at(threads + 1));
+        const auto t0 = std::chrono::steady_clock::now();  // of the last one asked: the 50 above may take seconds themselves
         c.call("storage.getSpace", {{"disk", "usb4"}});
         CHECK(nht::threads_settle_at(threads + 2));  // one for each stuck disk
         const json internal = c.call_and_wait("storage.getSpace", {{"disk", "internal"}});

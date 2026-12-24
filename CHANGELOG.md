@@ -17,7 +17,7 @@ protocol version.
   tests only**.
 - The health check of the data directory's free space has the same limit: about 2 s, then `degraded` (`free space
   unknown: the disk does not answer`), and the stop of NOVA does not wait for the disk. **Host tests only**.
-- NOVA-SDK pin moved from `0872317` to `499b759`: what `jobs.cancel` answers and what `files.*` does when a drive
+- NOVA-SDK pin moved from `0872317` to `b5e6fd1`: what `jobs.cancel` answers and what `files.*` does when a drive
   does not answer (contract text and conformance; the protocol code is the same).
 - New test program `two_apps`: two NOVA-SDK clients, a PC app and a TV app, on one `nova-bridge-host` at the same time.
   One leaves or is cut off and the other goes on; NOVA starts again or is replaced by another build and both come back

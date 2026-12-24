@@ -109,8 +109,9 @@ In the order of PROTOCOL.md §3.1:
   header gets HTTP 403). Each connection thread calls `Bridge::tick` about
   twice a second: it ends an expired session and closes a connection idle for
   30 s before login (unless a pairing begun on it is pending). A handler that
-  has to wait for a disk leaves `RpcContext::later`, and the same tick, then
-  every 10 ms, sends its answer; the connection goes on with other requests;
+  has to wait for a disk, and `auth.pair.begin` while the console's screen takes
+  the code, leave `RpcContext::later`, and the same tick, then every 10 ms, sends
+  the answer; the connection goes on with other requests;
 - `storage.getSpace`: at most one detached thread per disk, for the length of
   one `statfs()`. It holds only shared state, so one that never returns does not
   hold up the shutdown;

@@ -484,8 +484,11 @@ P::Response Bridge::handle_auth(Session& s, const P::Request& req, decltype(RpcC
             const json result = {{"pairing_id", r.value->pairing_id},
                                  {"expires_in_ms", r.value->expires_in_ms},
                                  {"code_shown_on", r.value->screen ? "screen" : "output"}};
-            if (r.value->screen)  // answered once the console has: its call runs on another thread and may never return
-                later = [this, result, id = r.value->pairing_id, screen = r.value->screen, until = now + kScreenAnswerMs]()
+            // Answered once the console has: its call runs on another thread and may never return. A shorter deadline_ms
+            // ends the wait here, so that the pairing the client will not hear of is dropped with it.
+            const std::int64_t wait = std::min<std::int64_t>(kScreenAnswerMs, req.deadline_ms.value_or(kScreenAnswerMs));
+            if (r.value->screen)
+                later = [this, result, id = r.value->pairing_id, screen = r.value->screen, until = now + wait]()
                     -> std::optional<Outcome<json>> {
                     const int status = *screen;
                     if (status > 0) return Outcome<json>::ok(result);
@@ -622,7 +625,7 @@ void Bridge::on_text(std::uint64_t conn_id, const std::string& text) {
         decltype(RpcContext::later) later;
         P::Response r = handle_auth(*s, req, later);
         if (later) {
-            s->waiting.push_back({req.id, req.deadline_ms, now, std::move(later)});
+            s->waiting.push_back({req.id, std::nullopt, now, std::move(later)});  // keeps its own time
             lk.unlock();
             send_ready(*s);
             return;

@@ -916,6 +916,7 @@ TEST(a_code_the_screen_does_not_take_drops_the_pairing) {
     CHECK(!env.bridge().tick(a.id));
     CHECK_EQ(TestClient::code_of(a.response("r-2")), "CAPABILITY_UNAVAILABLE");
     CHECK_EQ(TestClient::code_of(b.call("auth.pair.begin", params)), "CAPABILITY_UNAVAILABLE");  // the call is still out: one at a time
+    CHECK(!env.bridge().auth().pairing_pending_on(b.id));
     CHECK_EQ(calls.load(), 2);
 
     release.set_value();
@@ -926,6 +927,24 @@ TEST(a_code_the_screen_does_not_take_drops_the_pairing) {
     }
     CHECK_EQ(TestClient::code_of(r), "OK");  // the slot came back
     CHECK_EQ(r["result"]["code_shown_on"], "screen");
+}
+
+TEST(a_pairing_whose_deadline_passes_before_the_screen_answers_is_dropped) {
+    std::promise<void> release;
+    std::shared_future<void> gate = release.get_future().share();
+    nht::Env env(nht::fixture_path(), -1, std::nullopt, nullptr, [gate](const std::string&) { return gate.wait(), 0; });
+    REQUIRE(env.rt != nullptr);
+    env.output_open = false;
+    TestClient a(env.bridge(), "192.0.2.10");
+    a.call("auth.pair.begin", {{"client_name", "x"}, {"client_kind", "tv"}, {"client_nonce", std::string(32, 'a')}}, 500);
+    env.clock.advance(499);
+    CHECK(env.bridge().tick(a.id));
+    CHECK(env.bridge().auth().pairing_pending_on(a.id));
+    env.clock.advance(1);
+    CHECK(!env.bridge().tick(a.id));
+    CHECK_EQ(TestClient::code_of(a.response("r-1")), "CAPABILITY_UNAVAILABLE");
+    CHECK(!env.bridge().auth().pairing_pending_on(a.id));  // nobody waits 120 s for a pairing its app cannot finish
+    release.set_value();
 }
 
 NHT_MAIN()

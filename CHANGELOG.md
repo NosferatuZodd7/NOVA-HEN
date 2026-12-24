@@ -20,9 +20,9 @@ protocol version.
   nothing changes. Such a code approves no privileged scope; that still needs `features.screen_approval` and a client
   that asks. At most 3 codes on the screen per address and 6 per console in any 60 s (`RATE_LIMITED`), approvals by code
   included; the toast that repeats an output code counts too, and is left out over the limit. The answer now waits up to
-  2 s for the console's call: if that fails, hangs or cannot start, the pairing is dropped and answered
+  2 s for the console's call: if that fails, hangs, cannot start or outlasts the request's `deadline_ms`, the pairing is dropped and answered
   `CAPABILITY_UNAVAILABLE`, also for approvals by code. On PS4 and PS5 a loader connection that the PC has closed is
-  recognised right after the code was written to it; the screen then gets a new code. Always on, no `config.json` switch:
+  looked for in the 200 ms after the code was written to it; the screen then gets a new code. Always on, no `config.json` switch:
   decision and risks in SECURITY_THREAT_MODEL.md, "Pairing on the screen". Host: `nova-bridge-host --output-closed`, a
   third conformance run in CI. `nova-watch --pair` says where to look. HARDWARE_TEST_PLAN.md A11 and A20.
   **Build verified and host tests only**: never run on a console.

@@ -3,15 +3,16 @@
 
 #include <dirent.h>
 #include <fcntl.h>
-#include <poll.h>
 #include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include <cerrno>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <thread>
 
 namespace nova::hen {
 
@@ -212,8 +213,12 @@ bool peer_closed_after_write(int fd) {
     const ssize_t n = ::recv(fd, &c, 1, MSG_PEEK | MSG_DONTWAIT);
     if (n < 0) return errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR;  // reset already
     if (n > 0) return false;
-    pollfd p{fd, 0, 0};
-    return ::poll(&p, 1, 200) > 0;
+    // Asked again and again: FreeBSD's poll() with no events is not woken by a reset.
+    for (int left = 10; is_connected_socket(fd); --left) {
+        if (left == 0) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return true;
 }
 
 }  // namespace nova::hen

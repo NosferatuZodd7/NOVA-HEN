@@ -108,7 +108,10 @@ until the console's next write is answered. NOVA therefore looks again after it
 has written the code, for up to 200 ms; if the PC's system has said by then that
 the connection is gone, that code is dropped and a new one goes to the TV.
 Without an answer in that time the code counts as delivered, though it reached
-nobody but an observer of the LAN.
+nobody but an observer of the LAN. The look holds that connection's lock, and
+event delivery takes the locks in turn: with a loader that has only finished
+sending, a peer that begins and leaves in a loop delays events by up to 200 ms
+each time. Requests are still answered.
 Guidance: enable LAN access only on a trusted network, keep the loader
 connection open only while pairing, and close it afterwards.
 

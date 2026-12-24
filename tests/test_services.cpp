@@ -407,24 +407,34 @@ TEST(a_closed_loader_connection_is_seen_after_the_write) {
     socklen_t len = sizeof a;
     REQUIRE(::bind(l, reinterpret_cast<sockaddr*>(&a), len) == 0 && ::listen(l, 1) == 0);
     REQUIRE(::getsockname(l, reinterpret_cast<sockaddr*>(&a), &len) == 0);
-    enum Peer { Open, FinishedSending, Closed, ResetAfterwards };
-    for (Peer peer : {Open, FinishedSending, Closed, ResetAfterwards}) {
+    enum Peer { Open, FinishedSending, Closed, ResetAfterwards, ResetDuringTheLook };
+    for (Peer peer : {Open, FinishedSending, Closed, ResetAfterwards, ResetDuringTheLook}) {
         const int loader = ::socket(AF_INET, SOCK_STREAM, 0);
         REQUIRE(::connect(loader, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0);
         const int out = ::accept(l, nullptr, nullptr);
-        if (peer == FinishedSending) ::shutdown(loader, SHUT_WR);  // sent the payload and reads on
+        if (peer == FinishedSending || peer == ResetDuringTheLook) ::shutdown(loader, SHUT_WR);  // sent the payload and reads on
         if (peer == Closed) ::close(loader);
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
         CHECK(is_connected_socket(out));  // not enough on its own
         CHECK_EQ(::send(out, "x", 1, MSG_NOSIGNAL), 1);
-        if (peer == ResetAfterwards) {  // the answer to the write came before the look
+        auto reset = [loader] {
             const linger now{1, 0};
             ::setsockopt(loader, SOL_SOCKET, SO_LINGER, &now, sizeof now);
             ::close(loader);
+        };
+        std::thread later;
+        if (peer == ResetAfterwards) {  // the answer to the write came before the look
+            reset();
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        } else if (peer == ResetDuringTheLook) {
+            later = std::thread([reset] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(30));
+                reset();
+            });
         }
-        const bool gone = peer == Closed || peer == ResetAfterwards;
+        const bool gone = peer != Open && peer != FinishedSending;
         CHECK_EQ(peer_closed_after_write(out), gone);
+        if (later.joinable()) later.join();
         CHECK_EQ(is_connected_socket(out), !gone);
         ::close(out);
         if (!gone) ::close(loader);

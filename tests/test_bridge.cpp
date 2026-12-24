@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Bridge managers and methods over the in-process connection.
+#include <atomic>
 #include <set>
 #include <thread>
 
@@ -473,6 +474,34 @@ TEST(job_results_need_the_starting_methods_scope) {
     CHECK_EQ(owner.events("job.completed")[0]["seq"], other.events("job.completed")[0]["seq"]);  // one event
     // jobs.cancel needs MANAGE_JOBS and the starting method's scope.
     CHECK_EQ(other.call("jobs.cancel", {{"job_id", id}})["error"]["code"], "PERMISSION_DENIED");
+}
+
+// PROTOCOL.md §7: the answer to a cancel may still say running; the job then always ends as cancelled.
+TEST(cancelling_a_job_that_runs_answers_running_and_ends_cancelled) {
+    nht::Env env;
+    REQUIRE(env.rt != nullptr);
+    std::atomic<bool> inside{false}, go{false};
+    env.rt->diagnostics().add_report_section("slow", [&] {
+        inside = true;
+        while (!go) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return json();
+    });
+    TestClient c(env.bridge());
+    auto cred = c.pair(env, "desktop", {"READ_SYSTEM", "READ_DIAGNOSTICS", "MANAGE_JOBS"});
+    REQUIRE(cred.has_value() && TestClient::code_of(c.login(*cred)) == "OK");
+    c.call("events.subscribe", {{"events", {"job.*"}}});
+    const std::string id = c.call("diagnostics.getReport")["result"]["job_id"];
+    while (!inside) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    for (int i = 0; i < 2; ++i) CHECK_EQ(c.call("jobs.cancel", {{"job_id", id}})["result"]["state"], "running");
+    CHECK(c.events("job.cancelled").empty());
+    go = true;  // the last section: the report itself goes on to its end
+    REQUIRE(env.rt->jobs().wait(id, 3000).has_value());
+    const json job = c.call("jobs.get", {{"job_id", id}})["result"];
+    CHECK(job["state"] == "cancelled" && !job.contains("result"));
+    CHECK_EQ(c.call("jobs.cancel", {{"job_id", id}})["error"]["code"], "CONFLICT");
+    for (int i = 0; i < 300 && c.events("job.cancelled").empty(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK_EQ(c.events("job.cancelled").size(), 1u);
+    CHECK(c.events("job.completed").empty());
 }
 
 TEST(appendix_b_result_shapes) {

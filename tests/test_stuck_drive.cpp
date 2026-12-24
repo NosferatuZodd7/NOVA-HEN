@@ -286,21 +286,23 @@ TEST(missed_checks_are_not_made_up) {
 }
 
 TEST(expired_requests_are_dropped) {
-    static std::atomic<bool> answers{false};
+    static std::atomic<bool> started{false}, answers{false};
     static std::atomic<int> late{0};
     const int threads = nht::threads_now();
-    DriveReads<int> reads(50ms);
+    DriveReads<int> reads(500ms);
     const auto held = std::make_shared<int>(0);
     const auto read = [held] { return Outcome<int>::ok(++late); };
     (void)reads.begin("usb0", "stuck", [] {
+        started = true;
         while (!answers) std::this_thread::sleep_for(1ms);
         return Outcome<int>::ok(0);
     });
+    CHECK(soon([] { return started.load(); }));  // on a busy machine its thread may take a while
     for (int i = 0; i < 20; ++i) (void)reads.begin("usb0", std::to_string(i), read);
-    std::this_thread::sleep_for(100ms);
+    std::this_thread::sleep_for(600ms);
     (void)reads.begin("usb0", "one more", [] { return Outcome<int>::ok(++late); });
     CHECK_EQ(held.use_count(), 2);  // `held` and `read`: the drive keeps none of the 20
-    std::this_thread::sleep_for(100ms);
+    std::this_thread::sleep_for(600ms);
     answers = true;
     CHECK(nht::threads_settle_at(threads));
     CHECK_EQ(late.load(), 0);  // the one still kept is not read either

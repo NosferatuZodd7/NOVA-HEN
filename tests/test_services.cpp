@@ -279,7 +279,8 @@ TEST(listener_reopens_after_a_failure_and_reports_degraded_meanwhile) {
     nht::TempDir d;
     RuntimeOptions ro;
     ro.data_dir = d.path;
-    ro.port = 0;
+    // Below the range the system gives to outgoing connections: one of another program could take it while it is closed.
+    ro.port = 20000 + ::getpid() % 10000;
     auto made = Runtime::create(host_platform(d.path), ro);
     REQUIRE(made.is_ok());
     auto& rt = *made.value();

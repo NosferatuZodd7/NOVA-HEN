@@ -7,6 +7,9 @@ foreach(t ${NOVA_HEN_TESTS})
   add_test(NAME ${t} COMMAND test_${t})
 endforeach()
 target_link_libraries(test_stuck_drive PRIVATE ${CMAKE_DL_LIBS})  # dlsym
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(test_stuck_drive PRIVATE -O0)  # in any build type: it defines calls that an optimised build may replace
+endif()
 target_compile_definitions(test_bridge PRIVATE NOVA_HEN_ANNOUNCED="${NOVA_HEN_ANNOUNCED}")
 
 # Real nova::client <-> real Bridge over loopback TCP. Skipped (with a clear

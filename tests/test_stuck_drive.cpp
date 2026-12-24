@@ -91,6 +91,8 @@ char* realpath(const char* p, char* out) noexcept {
     gate("realpath", p);
     return f(p, out);
 }
+// What the library calls instead in an optimised build with _FORTIFY_SOURCE, as on Ubuntu.
+char* __realpath_chk(const char* p, char* out, std::size_t) noexcept { return realpath(p, out); }
 int open(const char* p, int flags, ...) {
     static auto* const f = real(&::open, "open");
     mode_t mode = 0;

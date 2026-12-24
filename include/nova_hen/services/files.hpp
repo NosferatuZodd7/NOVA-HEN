@@ -4,8 +4,9 @@
 // on top of that every component is lstat()ed and a symbolic link is never followed, the result must equal
 // its realpath(), the directory to list is opened with O_NOFOLLOW and must be the one checked, and hidden
 // areas (NOVA's data, the kernel trees, the provider's list) are NOT_FOUND and left out of listings.
-// Every call on a root's drive goes through DriveReads: a drive that stops answering is not available after `max_wait`,
-// and holds up no other root, no connection and no shutdown.
+// Every call on a root's drive goes through DriveReads: on a drive that stops answering a request ends after
+// `max_wait`, and its root is not available once probe() gets no answer either; it holds up no other root, no connection
+// and no shutdown.
 #pragma once
 
 #include <chrono>

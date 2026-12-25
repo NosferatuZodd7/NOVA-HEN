@@ -66,8 +66,8 @@ jobs:
           python3 nova-sdk/conformance/run_with_bridge.py --conformance build-sdk/conformance/nova-conformance \
             -- --limits --revoke-self -- build/nova-bridge-host --port 0 --output-closed
 
-  # The NOVA code of the two apps that are published, each at its own commit and with its own NOVA-SDK, on one
-  # simulated host Bridge (tests/apps/real_apps.py). Nothing runs on a console or a TV.
+  # The two apps' own NOVA code, each at a commit of its repository (the PC app with the NOVA-SDK it names; the TV app
+  # has its own client), on one simulated host Bridge (tests/apps/real_apps.py). Nothing runs on a console or a TV.
   real-apps:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -95,6 +95,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
       - name: Build NOVA and the PC app's code
         run: |
           sudo apt-get update && sudo apt-get install -y ninja-build libcurl4-openssl-dev libssl-dev
@@ -110,7 +111,8 @@ jobs:
           # Plugin downloads sometimes fail on the runner: up to 3 tries.
           for i in 1 2 3; do ./gradlew --console=plain :nova:compileDebugUnitTestKotlin && break; sleep $((i * 20)); done
           python3 -I ../NOVA-HEN/tests/apps/real_apps.py ../build/nova-bridge-host ../build/tests/nova-bridge-host-next ../build-pc/pc_app \
-            ./gradlew --console=plain :nova:testDebugUnitTest --rerun --tests '*TvAppTest'
+            ./gradlew --console=plain -Dorg.gradle.internal.repository.max.retries=10 \
+            -Dorg.gradle.internal.repository.initial.backoff=5000 :nova:testDebugUnitTest --rerun --tests '*TvAppTest'
 
   sanitizers:
     runs-on: ubuntu-latest

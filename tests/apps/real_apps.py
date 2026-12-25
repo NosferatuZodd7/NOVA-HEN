@@ -41,10 +41,10 @@ class Nova:
 
 
 class Relay:
-    """Between one app and NOVA. cut() drops what is open without a goodbye."""
+    """Between one app and NOVA. While it is down nothing gets through; `met` counts the times the app connected."""
 
     def __init__(self, port):
-        self.to, self.open = port, []
+        self.to, self.open, self.down, self.met = port, [], False, 0
         self.listener = socket.create_server(("127.0.0.1", 0))
         self.port = self.listener.getsockname()[1]
         threading.Thread(target=self._accept, daemon=True).start()
@@ -52,6 +52,10 @@ class Relay:
     def _accept(self):
         while True:
             app = self.listener.accept()[0]
+            self.met += 1
+            if self.down:
+                app.close()
+                continue
             try:
                 nova = socket.create_connection(("127.0.0.1", self.to), 5)
             except OSError:
@@ -76,6 +80,7 @@ class Relay:
                 side.close()
 
     def cut(self):
+        self.down = True
         for side in self.open:
             try:
                 side.shutdown(socket.SHUT_RDWR)
@@ -135,7 +140,7 @@ def main(bridge, bridge_next, pc_program, *tv_command):
             assert pc.ok("disk") == tv.ok("disk") != "nothing"
             if not notices:
                 return
-            for app, says in ((pc, "NOVA (OrbisLink): "), (tv, "NOVA (OrbisLink TV): ")):
+            for app, says in ((pc, "NOVA (OrbisLink): Install finished."), (tv, "NOVA (OrbisLink TV): Ready")):
                 app.ok("notice")
                 assert says in nova.says("SIMULATED SCREEN: ")
 
@@ -144,11 +149,14 @@ def main(bridge, bridge_next, pc_program, *tv_command):
         both_work(notices=True)
 
         print("one loses the network: the other goes on, and it comes back without a code")
-        for cut, way, other in ((tv, tv_way, pc), (pc, pc_way, tv)):
+        for cut, way, other, other_way in ((tv, tv_way, pc, pc_way), (pc, pc_way, tv, tv_way)):
+            both_work()  # the PC app closes its connection after some of what it does: here both are open
+            met = other_way.met
             way.cut()
+            assert cut.do("login").startswith("error TRANSPORT_ERROR")
             other.ok("disk")
-            if cut is tv:
-                tv.ok("gone")
+            assert other_way.met == met, f"{other.name} had to connect again"
+            way.down = False
             cut.ok("login")
             both_work()
 
@@ -170,9 +178,12 @@ def main(bridge, bridge_next, pc_program, *tv_command):
             both_work(notices=True)
 
         print("the TV app is forgotten: the PC goes on")
+        both_work()
+        met = pc_way.met
         tv.ok("forget")
         assert tv.do("login").startswith("error UNAUTHENTICATED")
         pc.ok("disk")
+        assert pc_way.met == met, "PC had to connect again"
 
         tv_files.close()
         assert tv_process.wait(120) == 0

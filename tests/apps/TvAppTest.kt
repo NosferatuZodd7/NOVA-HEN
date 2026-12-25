@@ -31,11 +31,19 @@ class TvAppTest {
                     "disk" -> "internal ${client.diskSpace("internal")!!.freeBytes}"
                     "notice" -> { client.sendNotice("Ready"); "" }
                     "gone" -> { withTimeout(10_000) { client.state.first { it !is NovaState.Ready } }; "" }
-                    "forget" -> { client.unpair(); "" }
+                    "forget" -> { // the credential is put back, so that it is NOVA that refuses it
+                        val mine = store.load()!!
+                        client.unpair()
+                        check(store.load() == null)
+                        store.save(mine)
+                        ""
+                    }
                     else -> error("unknown command ${words[0]}")
                 }
             } catch (e: NovaException) {
                 "error ${e.code} ${e.message}"
+            } catch (e: Exception) {
+                "error $e"
             }
             script.getOutputStream().write((answer.trim() + "\n").toByteArray())
         }

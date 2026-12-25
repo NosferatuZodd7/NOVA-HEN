@@ -66,6 +66,52 @@ jobs:
           python3 nova-sdk/conformance/run_with_bridge.py --conformance build-sdk/conformance/nova-conformance \
             -- --limits --revoke-self -- build/nova-bridge-host --port 0 --output-closed
 
+  # The NOVA code of the two apps that are published, each at its own commit and with its own NOVA-SDK, on one
+  # simulated host Bridge (tests/apps/real_apps.py). Nothing runs on a console or a TV.
+  real-apps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    name: both apps' own code
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: NOVA-HEN
+      - uses: actions/checkout@v4
+        with:
+          repository: NosferatuZodd7/NOVA-SDK
+          ref: ${{ env.NOVA_SDK_REF }}
+          path: nova-sdk
+      - uses: actions/checkout@v4
+        with:
+          repository: NosferatuZodd7/OrbisLink
+          ref: 2b72ef6c1fa2c7bbe4a765943f2ca36ea725484a # v1.4.5-dev.176
+          path: OrbisLink
+      - uses: actions/checkout@v4
+        with:
+          repository: NosferatuZodd7/OrbisLinkTV
+          ref: 0ae54489ada5fe56f5128ebb353512f4dea6ad79 # after v0.1.2-dev.29: notices, disk space
+          path: OrbisLinkTV
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Build NOVA and the PC app's code
+        run: |
+          sudo apt-get update && sudo apt-get install -y ninja-build libcurl4-openssl-dev libssl-dev
+          cmake -S NOVA-HEN -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNOVA_SDK_DIR="$PWD/nova-sdk"
+          cmake --build build --target nova-bridge-host nova-bridge-host-next
+          # Without NOVA_SDK_DIR: the NOVA-SDK commit the PC app names.
+          cmake -S NOVA-HEN/tests/apps -B build-pc -G Ninja -DCMAKE_BUILD_TYPE=Debug -DORBISLINK_DIR="$PWD/OrbisLink"
+          cmake --build build-pc --target pc_app
+      - name: Both apps on one NOVA
+        working-directory: OrbisLinkTV
+        run: |
+          cp ../NOVA-HEN/tests/apps/TvAppTest.kt nova/src/test/java/io/github/nosferatuzodd7/orbislinktv/nova/
+          # Plugin downloads sometimes fail on the runner: up to 3 tries.
+          for i in 1 2 3; do ./gradlew --console=plain :nova:compileDebugUnitTestKotlin && break; sleep $((i * 20)); done
+          python3 -I ../NOVA-HEN/tests/apps/real_apps.py ../build/nova-bridge-host ../build/tests/nova-bridge-host-next ../build-pc/pc_app \
+            ./gradlew --console=plain :nova:testDebugUnitTest --rerun --tests '*TvAppTest'
+
   sanitizers:
     runs-on: ubuntu-latest
     strategy:

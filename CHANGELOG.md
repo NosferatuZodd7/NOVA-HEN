@@ -5,6 +5,10 @@ protocol version.
 
 ## Unreleased
 
+- New CI job with the two apps' own code: OrbisLink's `NovaLink` and OrbisLink TV's `NovaClient`, each at a commit of its
+  repository, on one `nova-bridge-host` (`tests/apps/`). Both pair and work at the same time; the network of one goes and
+  the other goes on; the PC app is closed and opens again; NOVA starts again and is replaced by another build, and nobody
+  needs a code; the TV forgets itself and the PC goes on. Host only.
 - Transport: a message has a time limit to go out, 5 s in all and 0.5 s while NOVA stops; one that does not go whole ends
   its connection. **Host tests only**.
 - Draft 1.2 `files.*`: a USB drive that stops answering no longer hangs anything (it held the connection that asked, the

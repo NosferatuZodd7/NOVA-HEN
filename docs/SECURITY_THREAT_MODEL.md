@@ -231,7 +231,9 @@ directory a default FTP server does not serve. Guidance: do not run an open FTP
   read can hold up the threads that publish an event (job worker, other
   connections' logins and closes), because events are numbered and sent in order
   Bridge-wide. A client that needs more than 5 s to read one message (256 KiB at
-  most) cannot use NOVA.
+  most) cannot use NOVA. The 5 s are per message, not per connection: a paired
+  device that takes a little less than that over every event is never cut, and
+  the events of all the others wait for it. Forgetting that device ends it.
 - The pairing code is only as private as the loader's connection and the
   loading PC (L3), and, with the toast, the console screen and anything that
   mirrors it.

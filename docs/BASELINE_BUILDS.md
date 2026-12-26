@@ -49,7 +49,7 @@ runner's default compiler.
 
 NOVA-SDK's black-box conformance tool, against the simulated host Bridge
 (NOVA-SDK v1 freeze candidate 2 plus draft 1.2, `4480563`, the commit
-`NOVA_SDK_COMMIT` in `CMakeLists.txt` pinned then; now `616e184`):
+`NOVA_SDK_COMMIT` in `CMakeLists.txt` pinned then; now `07c9f52`):
 
 ```sh
 python3 ../nova-sdk/conformance/run_with_bridge.py --conformance /path/to/nova-conformance \
@@ -174,7 +174,7 @@ Conformance (`--limits --revoke-self`, `nova-bridge-host --port 0`), NOVA-SDK
 Host tests: 12/12 with GCC. Both console payloads build with `-Werror`. Build
 verified only.
 
-### Draft 1.2 Remote Play registration (working tree; NOVA-SDK draft §10.8, after `616e184`)
+### Draft 1.2 Remote Play registration (working tree; NOVA-SDK draft §10.8, after `07c9f52`)
 
 Built from the working trees before they were committed. Conformance (`--limits
 --revoke-self`, `nova-bridge-host --port 0`):

@@ -40,6 +40,7 @@ protocol version.
 - The health check of the data directory's free space has the same limit: about 2 s, then `degraded` (`free space
   unknown: the disk does not answer`), and the stop of NOVA does not wait for that reading. It still waits for a data
   disk that is stuck: NOVA reads and writes its own files there with no limit. **Host tests only**.
+- NOVA-SDK pin moved from `616e184` to `07c9f52`: Remote Play registration (draft 1.2, PROTOCOL.md §10.8).
 - NOVA-SDK pin moved from `b5e6fd1` to `616e184`: a cancelled job after a crash, a busy drive stays available (contract text),
   and the try at which `limits.connections` passed (conformance); the protocol code is the same.
 - NOVA-SDK pin moved from `0872317` to `b5e6fd1`: what `jobs.cancel` answers and what `files.*` does when a drive

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // PS5 platform backend. Allowed here: declarations from ps5-payload-sdk public
-// headers only, plus the approved per-function exception below
-// (sceKernelSendNotificationRequest). No exploit, kernel access (the SDK's ps5/kernel.h is not used),
+// headers only, plus the per-function exceptions below
+// (sceKernelSendNotificationRequest, and those of remoteplay.*). No exploit, kernel access (the SDK's ps5/kernel.h is not used),
 // privilege change, DRM/licence bypass or keys. PS5 behaviour is never inferred
 // from the PS4 backend; each claim below stands on its own.
 #include "ps5_platform.hpp"
 
+#include <dlfcn.h>
 #include <sys/mount.h>
 #include <sys/param.h>
 #include <sys/sysctl.h>
@@ -14,9 +15,11 @@
 #include <unistd.h>
 #include <sys/utsname.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <optional>
 #include <vector>
 
@@ -254,6 +257,96 @@ public:
     std::uint16_t service_port() const override { return 3232; }
 };
 
+// Draft 1.2 (nova-sdk PROTOCOL.md §10.8), not released, needs a hardware test. Who is signed in, and the PIN
+// of a Remote Play registration.
+// Functions outside the SDK's headers: a per-function exception (docs/COMPATIBILITY_MATRIX.md), each exported by the
+// SDK's link stubs and opened at run time as its samples/hello_dlfcn does, so that a missing one never stops NOVA from
+// starting. Off unless features.remote_play.
+class RemotePlay final : public IRemotePlayProvider {
+public:
+    void load() override {
+        void* user = ::dlopen("libSceUserService.sprx", RTLD_LAZY);
+        users_found_ = find(user, "sceUserServiceInitialize", user_init_) && find(user, "sceUserServiceGetLoginUserIdList", login_list_) &&
+                       find(user, "sceUserServiceGetForegroundUser", foreground_) && find(user, "sceUserServiceGetUserName", user_name_) &&
+                       find(user, "sceUserServiceGetNpAccountId", account_id_);
+        void* rp = ::dlopen("libSceRemoteplay.sprx", RTLD_LAZY);
+        register_found_ = find(rp, "sceRemoteplayInitialize", rp_init_) && find(rp, "sceRemoteplayGeneratePinCode", make_pin_) &&
+                          find(rp, "sceRemoteplayConfirmDeviceRegist", confirm_) && find(rp, "sceRemoteplayNotifyPinCodeError", pin_error_);
+    }
+    ProviderSupport users_support() const override {
+        auto s = supported({"draft 1.2: not released, needs hardware test", "off unless features.remote_play is true in the config; pairing for it needs features.screen_approval too",
+                            "the users signed in now, with their account ids; changes nothing on the console"});
+        return users_found_ ? s : missing(s, "libSceUserService");
+    }
+    ProviderSupport register_support() const override {
+        auto s = supported({"draft 1.2: not released, needs hardware test", "off unless features.remote_play is true in the config; pairing for it needs features.screen_approval too",
+                            "one registration PIN at a time, for 120 s at most, with a notice on the screen",
+                            "Remote Play must be on in the console's settings and, on newer firmware, allowed there for the user (one source, "
+                            "needs hardware test): NOVA changes no setting"});
+        return register_found_ ? s : missing(s, "libSceRemoteplay");
+    }
+    int users(std::vector<ConsoleUser>& out) override {
+        (void)user_init_(nullptr);  // an error only when it was done before; the next call tells
+        std::int32_t ids[64];  // the sources say 4 or 16: room for more, as nothing here has a length
+        std::fill(std::begin(ids), std::end(ids), -1);
+        if (const int rc = login_list_(ids)) return rc;
+        std::int32_t front = -1;
+        if (foreground_(&front)) front = -1;  // also when nobody is in front
+        for (const auto id : ids) {
+            if (id == -1 || id == 0) continue;
+            ConsoleUser u;
+            u.id = id;
+            u.foreground = id == front;
+            char name[64] = {};
+            if (user_name_(id, name, sizeof name) == 0) u.name.assign(name, ::strnlen(name, sizeof name));
+            std::uint64_t account = 0;
+            if (account_id_(id, &account) == 0) u.account_id = account;
+            out.push_back(std::move(u));
+        }
+        return 0;
+    }
+    int make_pin(std::uint32_t& pin) override {
+        constexpr int kAlreadyInitialized = static_cast<int>(0x80FC0003);
+        if (const int rc = rp_init_(nullptr, 0); rc && rc != kAlreadyInitialized) return rc;
+        (void)pin_error_(1);  // a PIN left by a NOVA that was killed; an error when there is none
+        return make_pin_(&pin);
+    }
+    int device_registered(std::optional<bool>& out, std::string& codes) override {
+        std::uint32_t status = ~0u, reason = 0;  // ~0: the call wrote nothing, which is no answer
+        if (const int rc = confirm_(&status, &reason)) return rc;
+        char b[64];
+        std::snprintf(b, sizeof b, "console status %d, reason 0x%08X", static_cast<int>(status), static_cast<unsigned>(reason));
+        codes = b;
+        if (status == 2) out = true;  // 0: nobody yet, 3: failed, 4: given up
+        else if (status == 0 || status == 3 || status == 4) out = false;
+        return 0;
+    }
+    int invalidate_pin() override { return pin_error_(1); }
+
+private:
+    template <class F>
+    static bool find(void* lib, const char* name, F& f) {
+        f = lib ? reinterpret_cast<F>(::dlsym(lib, name)) : nullptr;
+        return f != nullptr;
+    }
+    static ProviderSupport missing(ProviderSupport s, const std::string& lib) {
+        s.available = false;
+        s.limitations.push_back(lib + " or one of its functions was not found on this firmware");
+        return s;
+    }
+    int (*user_init_)(void*) = nullptr;
+    int (*login_list_)(std::int32_t*) = nullptr;
+    int (*foreground_)(std::int32_t*) = nullptr;
+    int (*user_name_)(std::int32_t, char*, std::size_t) = nullptr;
+    int (*account_id_)(std::int32_t, std::uint64_t*) = nullptr;
+    bool users_found_ = false;
+    int (*rp_init_)(void*, std::size_t) = nullptr;
+    int (*make_pin_)(std::uint32_t*) = nullptr;
+    int (*confirm_)(std::uint32_t*, std::uint32_t*) = nullptr;
+    int (*pin_error_)(int) = nullptr;
+    bool register_found_ = false;
+};
+
 // The pairing code goes to the payload's standard output, and only while that is a connected socket:
 // the loader's connection to the PC that sent the payload (PROTOCOL.md 4.2; L3: that connection crosses the
 // LAN in cleartext). When the loader gave stdout to klog, a console device, a pipe or a file, or the PC has
@@ -319,6 +412,7 @@ Platform make_platform(const std::string& data_dir) {
     p.klog = std::make_unique<Klog>();
     p.discovery = std::make_unique<Discovery>();
     p.disks = std::make_shared<Disks>();
+    p.remote_play = std::make_shared<RemotePlay>();
     return p;
 }
 

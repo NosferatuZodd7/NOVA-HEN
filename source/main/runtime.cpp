@@ -172,10 +172,14 @@ Outcome<std::unique_ptr<Runtime>> Runtime::create(Platform platform, RuntimeOpti
     deps.disks = r.disks_.get();
     deps.notify = features.notify;
     deps.screen_approval = features.screen_approval;
-    if (features.notify || features.screen_approval || features.files || features.discovery || features.disk_space)
+    deps.remote_play = features.remote_play;
+    if (features.notify || features.screen_approval || features.files || features.discovery || features.disk_space || features.remote_play)
         r.log_->log(LogLevel::Warn, "config", std::string("draft 1.2 features on (not hardware tested):") + (features.notify ? " notify" : "") +
                                                   (features.screen_approval ? " screen_approval" : "") + (features.files ? " files" : "") +
-                                                  (features.discovery ? " discovery" : "") + (features.disk_space ? " disk_space" : ""));
+                                                  (features.discovery ? " discovery" : "") + (features.disk_space ? " disk_space" : "") +
+                                                  (features.remote_play ? " remote_play" : ""));
+    if (features.remote_play && !features.screen_approval)
+        r.log_->log(LogLevel::Warn, "config", "features.remote_play is on and features.screen_approval is off: on a console no app can get PAIR_REMOTE_PLAY");
     r.bridge_ = std::make_unique<bridge::Bridge>(deps);
     Status s = r.bridge_->init();
     if (!s) return R::from(s);
@@ -206,7 +210,10 @@ void Runtime::stop() {
     if (stopped_) return;
     stopped_ = true;
     if (server_) server_->stop();
-    if (bridge_) bridge_->close_all(1001, "shutting down");
+    if (bridge_) {
+        bridge_->close_all(1001, "shutting down");
+        bridge_->remote_play().stop();
+    }
     if (jobs_) jobs_->stop();
     if (files_) files_->stop();
     if (klog_) klog_->stop();

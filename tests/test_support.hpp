@@ -94,7 +94,8 @@ struct Env {
     explicit Env(std::string fixture = fixture_path(), int klog_port = -1,
                  std::optional<nova::hen::Config::Features> features = std::nullopt,
                  std::shared_ptr<nova::hen::IDisksProvider> disks = nullptr,  // null: the fixture's
-                 std::function<int(const std::string&)> code_call = nullptr) {  // null: `screen` takes a code at once
+                 std::function<int(const std::string&)> code_call = nullptr,  // null: `screen` takes a code at once
+                 std::shared_ptr<nova::hen::IRemotePlayProvider> remote_play = nullptr) {  // null: the fixture's
         using namespace nova::hen;
         host::HostOptions ho;
         ho.fixture_path = std::move(fixture);
@@ -120,6 +121,7 @@ struct Env {
         ho.code_call = std::move(code_call);
         auto p = host::make_host_platform(ho);
         if (disks) p.value().disks = std::move(disks);
+        if (remote_play) p.value().remote_play = std::move(remote_play);
         RuntimeOptions ro;
         ro.features = features;
         ro.data_dir = dir.path;

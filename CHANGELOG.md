@@ -8,6 +8,17 @@ protocol version.
 - PS5: the payload is built to start on firmware 14.23, 14.40 and 14.42 too. Until now it stopped there without a message, because
   the start-up code of ps5-payload-sdk v0.50 knows firmware up to 14.22; it now comes from a later commit of that SDK, and
   CI checks that the built file lists 14.42. **Build verified only**: not tried on a console.
+- Draft 1.2 `remoteplay.users` and `remoteplay.register` (NOVA-SDK PROTOCOL.md §10.8): an app can read who is signed in
+  on the console, with the account id Remote Play needs, and get the PIN of a registration, so that nobody types either.
+  New privileged scope `PAIR_REMOTE_PLAY`; **off** unless `features.remote_play` is true. One PIN on the console at a
+  time, 120 s at most, always after a notice with the app's name, and invalidated when it is not used, when its session,
+  device or connection ends and when NOVA stops. The PIN and the account ids are in no log, event, report or notice.
+  Console calls run off the connections' threads, one at a time, with 3 s to answer. PS4: the users only (its SDK has no
+  Remote Play library). On a console it also needs `features.screen_approval`, the only way to get the scope. The system
+  functions are named exceptions, with their evidence, in COMPATIBILITY_MATRIX.md: two sources disagree on whether
+  `sceRemoteplayInitialize` returns when a payload calls it. Host: `nova-bridge-host --remote-play`, a `remote_play`
+  section in the fixture, the test program `remote_play`, conformance in CI. HARDWARE_TEST_PLAN.md A21. **Build verified
+  and host tests only**: never run on a console, needs a hardware test.
 - New CI job with the two apps' own code: OrbisLink's `NovaLink` and OrbisLink TV's `NovaClient`, each at a commit of its
   repository, on one `nova-bridge-host` (`tests/apps/`). Both pair and work at the same time; the network of one goes and
   the other goes on; the PC app is closed and opens again; NOVA starts again and is replaced by another build, and nobody

@@ -1420,6 +1420,7 @@ The only A item, notify, is also what makes such an approval possible. So it com
 | `READ_FILES` | no | no | `files.roots`, `files.list`, `files.stat`, `files.read` |
 | `READ_KERNEL_LOG` | no | yes (pairing) | `klog.read` |
 | `READ_DISCOVERY` | no (opt-in) | no | `discovery.probe` |
+| `PAIR_REMOTE_PLAY` | no | yes (pairing) | `remoteplay.users`, `remoteplay.register.*` (draft 1.2, asked for after this study) |
 | `MANAGE_PACKAGES` | no | yes (pairing) + per-operation for uninstall | `packages.install`, `packages.uninstall` |
 | `MANAGE_POWER` | no | yes (pairing) + per-operation | `power.enterRest` |
 | `WRITE_FILES` | no | yes (pairing) + per-operation for delete/overwrite | `files.*` writes |

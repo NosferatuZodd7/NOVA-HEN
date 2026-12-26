@@ -226,6 +226,33 @@ public:
     virtual int stat_place(const std::string& place, DiskStat& out) const = 0;
 };
 
+// Draft 1.2 (PROTOCOL.md §10.8): a user signed in on the console now. The account id and the name are the user's: in
+// no log, event or error.
+struct ConsoleUser {
+    std::int32_t id = 0;
+    std::string name;                        // raw; empty when the console did not give it
+    std::optional<std::uint64_t> account_id;  // 0: the user has none; empty: the console did not say
+    bool foreground = false;
+};
+
+// Every call may never return, runs off the Bridge's threads, one at a time, and may outlive the Bridge. Those that
+// give an int give the console's own status: 0, or its error code.
+class IRemotePlayProvider {
+public:
+    virtual ~IRemotePlayProvider() = default;
+    virtual void load() = 0;  // finds the console's functions; before every other call
+    virtual ProviderSupport users_support() const = 0;
+    virtual ProviderSupport register_support() const = 0;
+    virtual int users(std::vector<ConsoleUser>& out) = 0;
+    // The console takes the registration of a new device with this PIN until invalidate_pin(). Tells the console first to
+    // forget one it may still hold, of a NOVA that was killed for example.
+    virtual int make_pin(std::uint32_t& pin) = 0;
+    // Whether a device was registered (empty: the console gave no answer that is known). Only once the client's
+    // handshake has ended: asked earlier, the console refuses the handshake. `codes`: the console's own, for the log.
+    virtual int device_registered(std::optional<bool>& out, std::string& codes) = 0;
+    virtual int invalidate_pin() = 0;
+};
+
 // Console UI used by pairing. Elevated scopes need an explicit console approval.
 class INotifier {
 public:
@@ -277,6 +304,7 @@ struct Platform {
     std::unique_ptr<IKlogProvider> klog;    // null: klog.read unsupported
     std::unique_ptr<IDiscoveryProvider> discovery;  // null: discovery.probe unsupported
     std::shared_ptr<IDisksProvider> disks;          // null: storage.space unsupported; shared with a read in progress
+    std::shared_ptr<IRemotePlayProvider> remote_play;  // null: remoteplay.* unsupported; shared with a call in progress
 };
 
 }  // namespace nova::hen

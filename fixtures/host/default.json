@@ -40,6 +40,13 @@
                "/mnt/usb0": {"block_size": 32768, "blocks": 976896, "available_blocks": 32},
                "/mnt/usb1": {"errno": 5}}
   },
+  "remote_play": {
+    "supported": true,
+    "limitations": ["draft 1.2: not released, needs hardware test"],
+    "users": [{"user_id": 268435457, "name": "Player One", "account_id": 578437695752307201, "foreground": true},
+              {"user_id": 268435458, "name": "Guest", "account_id": 0}],
+    "register": {"supported": true, "pin": 1234567, "registered": false}
+  },
   "discovery": {
     "supported": true,
     "limitations": ["draft 1.2: not released, needs hardware test"],

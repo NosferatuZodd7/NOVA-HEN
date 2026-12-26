@@ -339,6 +339,44 @@ private:
     Section s_;
 };
 
+// Draft 1.2: simulated users and registration ("users": [{"user_id", "name", "account_id": number, 0 for none, left out
+// when the console does not say, "foreground"}]; "register": {"pin", "registered", "refuses": the status of a console
+// that gives no PIN}, left out on a console without it).
+class HostRemotePlay final : public IRemotePlayProvider {
+public:
+    explicit HostRemotePlay(json j) : s_{std::move(j)}, r_{s_.j.value("register", json::object())} {}
+    void load() override {}
+    ProviderSupport users_support() const override { return s_.support(); }
+    ProviderSupport register_support() const override {
+        ProviderSupport u = s_.support(), r = r_.support();
+        if (!r.supported) return r;
+        return {u.supported, u.available && r.available, u.limitations};
+    }
+    int users(std::vector<ConsoleUser>& out) override {
+        for (const auto& u : s_.j.value("users", json::array())) {
+            ConsoleUser c;
+            c.id = u.value("user_id", 0);
+            c.name = u.value("name", "");
+            c.foreground = u.value("foreground", false);
+            if (u.contains("account_id")) c.account_id = u["account_id"].get<std::uint64_t>();
+            out.push_back(std::move(c));
+        }
+        return 0;
+    }
+    int make_pin(std::uint32_t& pin) override {
+        pin = r_.j.value("pin", 0u);
+        return static_cast<int>(r_.j.value("refuses", 0u));
+    }
+    int device_registered(std::optional<bool>& out, std::string&) override {
+        if (const auto it = r_.j.find("registered"); it != r_.j.end() && it->is_boolean()) out = it->get<bool>();
+        return 0;
+    }
+    int invalidate_pin() override { return 0; }
+
+private:
+    Section s_, r_;
+};
+
 class HostHen final : public IHenProvider {
 public:
     explicit HostHen(json j) : j_(std::move(j)) {}
@@ -460,6 +498,7 @@ Outcome<Platform> make_host_platform(const HostOptions& opts) {
         p.files = std::make_unique<HostFiles>(sect("files"), opts.files_dir.empty() ? opts.data_dir + "-sim-files" : opts.files_dir);
     if (f.contains("klog")) p.klog = std::make_unique<HostKlog>(sect("klog"), opts.klog_port);
     if (f.contains("disks")) p.disks = std::make_shared<HostDisks>(sect("disks"));
+    if (f.contains("remote_play")) p.remote_play = std::make_shared<HostRemotePlay>(sect("remote_play"));
     if (f.contains("discovery")) p.discovery = std::make_unique<HostDiscovery>(sect("discovery"));
     return Outcome<Platform>::ok(std::move(p));
 }

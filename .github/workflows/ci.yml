@@ -57,11 +57,12 @@ jobs:
           cmake --build build-sdk -j2 --target nova-conformance
           python3 nova-sdk/conformance/run_with_bridge.py --conformance build-sdk/conformance/nova-conformance \
             -- --limits --revoke-self -- build/nova-bridge-host --port 0
-          # Draft 1.2 features (off by default) turned on: console.notify, approval by on-screen code, disk space.
+          # Draft 1.2 features (off by default) turned on: console.notify, approval by on-screen code, disk space,
+          # Remote Play registration.
           # Absolute fixture path: run_with_bridge.py starts the bridge in a temporary directory.
           python3 nova-sdk/conformance/run_with_bridge.py --conformance build-sdk/conformance/nova-conformance \
             -- --limits --revoke-self -- build/nova-bridge-host --port 0 \
-            --fixtures "$PWD/NOVA-HEN/fixtures/host/default.json" --notify --screen-approval --disk-space
+            --fixtures "$PWD/NOVA-HEN/fixtures/host/default.json" --notify --screen-approval --disk-space --remote-play
           # As after the payload loader's connection has closed: every pairing code on the (simulated) screen only.
           python3 nova-sdk/conformance/run_with_bridge.py --conformance build-sdk/conformance/nova-conformance \
             -- --limits --revoke-self -- build/nova-bridge-host --port 0 --output-closed

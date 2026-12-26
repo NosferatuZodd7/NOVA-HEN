@@ -10,5 +10,5 @@
   "security": {"pairing_ttl_s": 120, "pairing_max_attempts": 3, "session_ttl_s": 3600},
   "plugins": {"autoload": true, "quarantine_after_failures": 3},
   "telemetry": {"poll_interval_ms": 1000},
-  "features": {"notify": false, "screen_approval": false, "files": false, "discovery": false, "disk_space": false}
+  "features": {"notify": false, "screen_approval": false, "files": false, "discovery": false, "disk_space": false, "remote_play": false}
 }

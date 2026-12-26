@@ -248,6 +248,18 @@ void register_handlers(Bridge& b) {
         ctx.later = [s = d.disks, r = d.disks->begin(disk)] { return s->poll(r); };
         return json();
     });
+    rpc.add("remoteplay.users", [&b](RpcContext& ctx, const Params&) {
+        ctx.later = b.remote_play_.users();
+        return json();
+    });
+    rpc.add("remoteplay.register.begin", [&b](RpcContext& ctx, const Params&) {
+        ctx.later = b.remote_play_begin(ctx);
+        return json();
+    });
+    rpc.add("remoteplay.register.end", [&b](RpcContext& ctx, const Params&) {
+        ctx.later = b.remote_play_.end(ctx.device_id);
+        return json();
+    });
     rpc.add("klog.read", [&d](RpcContext&, const Params& p) {
         if (!d.klog) throw RpcError(ErrorCode::CapabilityUnsupported, "klog is not supported");
         std::optional<std::uint64_t> from;

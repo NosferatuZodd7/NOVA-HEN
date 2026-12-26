@@ -174,6 +174,22 @@ Conformance (`--limits --revoke-self`, `nova-bridge-host --port 0`), NOVA-SDK
 Host tests: 12/12 with GCC. Both console payloads build with `-Werror`. Build
 verified only.
 
+### Draft 1.2 Remote Play registration (working tree; NOVA-SDK draft §10.8, after `616e184`)
+
+Built from the working trees before they were committed. Conformance (`--limits
+--revoke-self`, `nova-bridge-host --port 0`):
+
+| Host Bridge options | Result |
+|---|---|
+| built-in fixture | 86 passed, 0 failed, 11 skipped (off by default) |
+| `--fixtures fixtures/host/default.json` | 99 passed, 0 failed, 9 skipped |
+| same, `--remote-play` | 99 passed, 0 failed, 8 skipped (`remoteplay.users`: scope not granted) |
+| same, `--notify --screen-approval --disk-space --remote-play` | 114 passed, 0 failed, 4 skipped (`remoteplay.*` all pass) |
+
+Host tests: 15/15 with GCC. Both console payloads build with `-Werror`, need the
+same three libraries as before and import the same symbols: the functions of
+`remoteplay.*` are opened at run time. Build verified only.
+
 ## Console payloads (cross-build only)
 
 The NOVA Runtime builds as an ordinary payload ELF for a console already in
@@ -245,9 +261,10 @@ the top of this page.
   The NOVA Runtime does not build with it.
 - The SDKs ship stub libraries for more system modules than their headers
   declare. The NOVA Runtime calls only functions declared in the SDKs' public headers
-  (FreeBSD libc, POSIX), so anything that would need an undeclared function is
+  (FreeBSD libc, POSIX) and the named per-function exceptions, so anything that would need an undeclared function is
   reported as `Unsupported` (see `docs/COMPATIBILITY_MATRIX.md`). The SDKs'
-  kernel memory helpers (`ps4/kernel.h`, `ps5/kernel.h`) are never used.
+  kernel memory helpers (`ps4/kernel.h`, `ps5/kernel.h`) are never used by NOVA's code (the PS5 SDK's own start
+  code and its `dlopen` use them).
 
 ## CI
 

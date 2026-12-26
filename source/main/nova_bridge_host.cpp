@@ -22,7 +22,8 @@ void usage() {
         "usage: nova-bridge-host [--port N] [--data-dir DIR] [--lan] [--fixtures FILE]\n"
         "                        [--approve-elevated] [--session-ttl-ms N] [--files-dir DIR]\n"
         "                        [--klog-port N] [--notify] [--screen-approval]\n"
-        "                        [--disk-space] [--output-closed] [--verbose]\n"
+        "                        [--disk-space] [--remote-play] [--output-closed]\n"
+        "                        [--verbose]\n"
         "  --port N            TCP port (default from config, 7710; 0 = ephemeral)\n"
         "  --data-dir DIR      NOVA data directory (default ./nova-data)\n"
         "  --lan               listen on the LAN address from config instead of 127.0.0.1\n"
@@ -40,6 +41,9 @@ void usage() {
         "                      (features.screen_approval)\n"
         "  --disk-space        draft 1.2 storage.getSpace on (features.disk_space): the fixture's\n"
         "                      simulated disks\n"
+        "  --remote-play       draft 1.2 remoteplay.* on (features.remote_play): the fixture's\n"
+        "                      simulated users and PIN; PAIR_REMOTE_PLAY needs --approve-elevated\n"
+        "                      or --screen-approval\n"
         "  --output-closed     as when the payload loader's connection is closed: pairing codes go\n"
         "                      to the (simulated) screen only\n"
         "  --session-ttl-ms N  session lifetime in ms (tests only, e.g. conformance session.expiry)\n"
@@ -94,9 +98,10 @@ int main(int argc, char** argv) {
             approve = true;
         } else if (a == "--output-closed") {
             output_closed = true;
-        } else if (a == "--notify" || a == "--screen-approval" || a == "--disk-space") {
+        } else if (a == "--notify" || a == "--screen-approval" || a == "--disk-space" || a == "--remote-play") {
             if (!ro.features) ro.features = Config::Features{};
-            (a == "--notify" ? ro.features->notify : a == "--disk-space" ? ro.features->disk_space : ro.features->screen_approval) = true;
+            (a == "--notify" ? ro.features->notify : a == "--disk-space" ? ro.features->disk_space
+             : a == "--remote-play" ? ro.features->remote_play : ro.features->screen_approval) = true;
         } else if (a == "--session-ttl-ms") {
             const std::string v = next();
             char* end = nullptr;

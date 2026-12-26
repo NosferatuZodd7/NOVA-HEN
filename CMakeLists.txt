@@ -102,6 +102,7 @@ add_library(nova_hen_core STATIC
   source/bridge/server/rate_limiter.cpp
   source/bridge/server/bridge.cpp
   source/bridge/auth/auth.cpp
+  source/bridge/remote_play/remote_play.cpp
   source/bridge/capabilities/capabilities.cpp
   source/bridge/events/event_broker.cpp
   source/bridge/rpc/rpc.cpp

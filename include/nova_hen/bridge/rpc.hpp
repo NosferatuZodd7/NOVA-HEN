@@ -47,7 +47,7 @@ struct RpcContext {
     const nova::protocol::Request* request = nullptr;
     std::function<void()> after_send;  // runs once the response has been sent
     // Set by a handler that has no answer yet (its return value is dropped): Bridge::tick asks again until this gives
-    // one, on the connection's thread. Must not block.
+    // one, on the connection's thread. Must not block. May throw RpcError, for an error with details.
     std::function<std::optional<Outcome<nlohmann::json>>()> later;
 };
 

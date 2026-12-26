@@ -210,6 +210,7 @@ directory a default FTP server does not serve. Guidance: do not run an open FTP
 | reading outside a files root (draft 1.2, `files.*`) | lexical path check (`..`, `.`, absolute, empty segments, backslash, unsafe characters -> `INVALID_REQUEST`); then every component `lstat()`ed, a symbolic link never followed (only shown as `symlink`), the result equal to its `realpath()`, the listed directory opened with `O_NOFOLLOW` and compared (device, inode) with what was checked; NOVA's data directory, `/dev`, `/proc`, `/sys`, `/kern` and the activators' folders hidden (`NOT_FOUND`, left out of listings); roots that are links or (USB) not a mounted file system are unavailable; metadata only, no file bytes | `files_klog: files_path_escapes_and_links`, `files_never_show_nova_data_or_kernel_trees`, `files_root_states` (console roots: build verified only, needs hardware test) |
 | a drive that stops answering (draft 1.2, `files.*`) | every call on a drive on that drive's own thread, one at a time, holding only shared state; about 2 s per request, then `CAPABILITY_UNAVAILABLE`; the root is not available once the 5 s check, which goes ahead of the requests that wait, gets no answer either; requests nobody waits for any more are dropped | `stuck_drive`: each call that can hang, two drives, a busy drive, a drive that comes back, stopping meanwhile, expired requests, the whole Bridge with two clients (console drives: build verified only, needs hardware test) |
 | over-broad file or kernel-log access (draft 1.2) | `READ_FILES` is opt-in (in no default, granted only when requested); `READ_KERNEL_LOG` is privileged, so never granted on a console today; the klog relay is a client of the activator's service on 127.0.0.1 only, starts only on the first authorized `klog.read`, keeps a bounded ring (2000 lines, 512 bytes each) and cleans every line (UTF-8 repaired, control and bidi characters removed) | `files_klog: files_check_order_and_scopes`, `klog_ring_overflow_and_cursors`, `klog_service_absent`, `klog_through_the_bridge` |
+| misuse of the Remote Play registration (draft 1.2, `remoteplay.*`) | off unless `features.remote_play`; `PAIR_REMOTE_PLAY` is privileged, so on a console only a pairing approved on the TV (`features.screen_approval`) has it; one PIN on the console, 120 s at most, of the device and session that asked, invalidated when any of them ends; a notice with the app's name before each PIN, without which none is made; 3 per device and 6 per console in 60 s; the PIN and the account ids in no log, event, job, report, error or notice; console calls off the connections' threads, one at a time, with a time limit | `remote_play`: scope, one PIN, limits, no notice no PIN, session/expiry/revoke/stop, calls that hang, `neither_pin_nor_account_is_anywhere_else` (consoles: build verified only, needs hardware test) |
 | tampered update package | SHA-256 of every staged copy checked against the manifest before an atomic rename; previous version kept | `services: update_verify_failure_leaves_current_untouched`, `update_stage_verify_and_keep_previous` |
 | a second copy of NOVA on the same data (sent again with another port or address in the config) overwriting `devices.json` | an exclusive lock on `.lock` in the data directory, taken before anything is read or written; the second copy ends at once. A NOVA from before this lock does not hold it | `services: second_copy_on_the_same_data_leaves_everything_alone` (console: build verified only) |
 | crash-looping plugin | consecutive-failure count, quarantine after 3, safe mode after an unclean shutdown | `services: plugin_quarantine_after_repeated_failures`, `recovery_detects_unclean_shutdown_and_restores_config` |
@@ -339,6 +340,24 @@ directory a default FTP server does not serve. Guidance: do not run an open FTP
   whatever clients ask, and its own requests get `CAPABILITY_UNAVAILABLE`
   after 2 s; it never holds a connection, another disk or the shutdown.
   Requests that wait count towards the 64 in flight per connection.
+- Draft 1.2 `remoteplay.*` (`features.remote_play`, off by default, not hardware
+  tested): a device with `PAIR_REMOTE_PLAY` gets the account ids of the users
+  signed in and can register a Remote Play client with nobody at the console
+  confirming it again. That is what the approval on the TV at pairing allows.
+  Every PIN is announced on the TV, and only the notice tells: whether a toast
+  shows during a game is not known. Revoking the device stops new PINs, not the
+  clients already registered; those are removed in the console's own settings.
+  The answers cross the LAN as everything else does (no confidentiality, above):
+  a PIN read there can be used while it lives, which is why it lives 120 s at
+  most and `register.end` invalidates it at once. A device that begins again and
+  again keeps the others from registering (removing it: L4). If NOVA is killed
+  instead of stopped, or the console refuses to forget a PIN, the PIN can live
+  on: one source reports that the console never ends one by itself. NOVA tells
+  it again before the next PIN and, after a refusal, when it stops. The functions behind it are not in the SDKs' headers
+  (COMPATIBILITY_MATRIX.md, "Per-function exceptions"): a wrong prototype would
+  be a memory error inside NOVA. NOVA writes no setting or registry value, does
+  not sign in, activate or change an account, does not change its own
+  credentials and ends no Remote Play session.
 - Console-specific behaviour (file permissions, socket limits, notification
   delivery) is unverified: partial runs on one PS4 showed notices and the
   pairing toast there, not their limits, and nothing has run on a PS5.

@@ -39,7 +39,8 @@ Code, comments, commit messages and docs are in English.
 Dependency direction: OrbisLink and OrbisLinkTV are clients; NOVA-HEN is the
 console side; NOVA-SDK holds the shared contract. OrbisLink talks to each HEN
 through provider adapters (GoldHEN, etaHEN, nexHEN, generic, NOVA), so it never
-depends on one payload. Remote Play never depends on the NOVA Bridge.
+depends on one payload. Remote Play never depends on the NOVA Bridge: the draft
+1.2 `remoteplay.*` only spares the user typing the account id and the PIN.
 
 Branding ("aurora" logos, 2026-12-13): each project has its logo under
 `docs/assets/logo.png` (OrbisLink: `docs/images/logo.png` and the app icon;

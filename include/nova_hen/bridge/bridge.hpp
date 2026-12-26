@@ -18,6 +18,7 @@
 #include "nova_hen/bridge/capabilities.hpp"
 #include "nova_hen/bridge/event_broker.hpp"
 #include "nova_hen/bridge/rate_limiter.hpp"
+#include "nova_hen/bridge/remote_play.hpp"
 #include "nova_hen/bridge/rpc.hpp"
 #include "nova_hen/common/compatibility.hpp"
 #include "nova_hen/common/config.hpp"
@@ -69,6 +70,7 @@ struct BridgeDeps {
     DiskSpaceService* disks = nullptr;  // draft 1.2; null: storage.space unsupported
     bool notify = false;            // draft 1.2 console.notify (config features.notify)
     bool screen_approval = false;   // draft 1.2 approval by on-screen code (config features.screen_approval)
+    bool remote_play = false;       // draft 1.2 remoteplay.* (config features.remote_play)
 };
 
 struct Notification {
@@ -99,6 +101,7 @@ public:
     bool rng_ok() const { return rng_ok_; }  // false: pairing and login are refused
     AuthManager& auth() { return auth_; }
     CapabilityRegistry& capabilities() { return caps_; }
+    RemotePlay& remote_play() { return remote_play_; }
     std::vector<Notification> notifications() const;
 
 private:
@@ -117,9 +120,11 @@ private:
     void add_notification(const std::string& level, const std::string& title, const std::string& message);
     nlohmann::json console_notify(const RpcContext& ctx, const std::string& text);  // draft 1.2 §10.3
     nlohmann::json discovery_probe(const RpcContext& ctx);                           // draft 1.2 §10.5
+    decltype(RpcContext::later) remote_play_begin(const RpcContext& ctx);            // draft 1.2 §10.8
 
     BridgeDeps d_;
     AuthManager auth_;
+    RemotePlay remote_play_;  // before caps_, which asks it what is supported
     CapabilityRegistry caps_;
     EventBroker broker_;
     std::mutex deliver_mu_;  // numbering and sending of one event are atomic, so every connection sees seq increase

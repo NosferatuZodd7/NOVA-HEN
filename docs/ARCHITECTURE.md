@@ -65,6 +65,7 @@ Rules that hold across the tree:
 | `IPluginProvider` | plugin discovery and load result (no isolation claimed) |
 | `IStorageProvider` | allow-listed storage roots and free space |
 | `IDisksProvider` | `statfs()` numbers for the disks of `storage.getSpace` (draft 1.2) |
+| `IRemotePlayProvider` | the users signed in and the PIN of a Remote Play registration (draft 1.2, `remoteplay.*`) |
 | `ICaptureProvider` | screenshot capture |
 | `ITelemetryProvider` | metrics with quality measured/estimated/unavailable |
 | `IUpdateProvider` | running version, request activation of a staged update |
@@ -117,6 +118,10 @@ In the order of PROTOCOL.md §3.1:
   root, only while it has something to read there, the check every 5 s included.
   They hold only shared state, so one that never returns does not hold up the
   shutdown;
+- `remoteplay.*` (`bridge/remote_play.hpp`): at most one detached thread, only while
+  there are console calls to make, one after another, an invalidation included. An
+  answer waits 3 s for its call; after that nothing else is tried until the call
+  returns, and it holds up neither a connection nor the shutdown;
 - the files poller, which starts that check and never touches a drive itself;
 - one JobManager worker thread;
 - event delivery runs on the publishing thread (job worker, connection thread or

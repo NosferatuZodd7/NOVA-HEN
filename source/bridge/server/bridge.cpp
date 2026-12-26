@@ -68,8 +68,14 @@ struct Bridge::Session {
 
 namespace {
 // Draft 1.2: support and availability of these change at run time (drives, the klog service).
-CapabilityRegistry::Live live_capabilities(const BridgeDeps& d) {
+CapabilityRegistry::Live live_capabilities(const BridgeDeps& d, const RemotePlay& remote_play) {
     CapabilityRegistry::Live live;
+    const auto approval = [off = !d.screen_approval](ProviderSupport s) {
+        if (off && s.supported) s.limitations.push_back("features.screen_approval is off: on a console no app can get PAIR_REMOTE_PLAY");
+        return s;
+    };
+    live["remoteplay.users"] = [r = &remote_play, approval] { return approval(r->users_support()); };
+    live["remoteplay.register"] = [r = &remote_play, approval] { return approval(r->register_support()); };
     if (d.files) live["files.read"] = [f = d.files] { return f->support(); };
     if (d.klog) live["klog.read"] = [k = d.klog] { return k->support(); };
     if (d.platform.discovery) live["discovery.probe"] = [p = d.platform.discovery.get()] { return p->support(); };
@@ -89,7 +95,8 @@ CapabilityRegistry::Live live_capabilities(const BridgeDeps& d) {
 Bridge::Bridge(BridgeDeps deps)
     : d_(std::move(deps)),
       auth_(d_.data_dir + "/devices.json", *d_.platform.notifier, d_.clock, d_.log, d_.config.get().security, d_.screen_approval),
-      caps_(d_.platform, live_capabilities(d_)),
+      remote_play_(d_.platform.remote_play, d_.remote_play, d_.clock, d_.log),
+      caps_(d_.platform, live_capabilities(d_, remote_play_)),
       broker_(d_.clock),
       started_mono_(d_.clock.mono_ms()) {
     // Fail closed: without randomness no nonce, pairing code or device secret can be made.
@@ -109,6 +116,7 @@ Bridge::Bridge(BridgeDeps deps)
 Bridge::~Bridge() { d_.bus.unsubscribe(bus_sub_); }
 
 void Bridge::close_device(const std::string& device_id) {
+    remote_play_.drop_device(device_id);
     std::vector<std::shared_ptr<Session>> victims;
     {
         std::lock_guard<std::mutex> lk(mu_);
@@ -132,6 +140,7 @@ bool may_see_job_result(const std::string& kind, ScopeSet scopes) {
 }
 
 void Bridge::end_expired(Session& s, const std::optional<std::string>& request_id) {
+    remote_play_.drop_session(s.id);
     send(s, P::Response::failure(request_id, ErrorInfo::make(ErrorCode::SessionExpired,
                                                              "session expired: log in again on a new connection")));
     d_.bus.publish(BusEvent{"session.ended", {{"session_id", "c" + std::to_string(s.id)}, {"device_id", s.device_id}}});
@@ -146,14 +155,18 @@ bool Bridge::send_ready(Session& s) {
         const std::int64_t now = d_.clock.mono_ms();
         for (auto it = s.waiting.begin(); it != s.waiting.end();) {
             const bool late = past_deadline(it->deadline_ms, now - it->start);
-            auto a = late ? std::nullopt : it->answer();
-            if (!late && !a) {
-                ++it;
-                continue;
+            try {
+                auto a = late ? std::nullopt : it->answer();
+                if (!late && !a) {
+                    ++it;
+                    continue;
+                }
+                ready.push_back(late ? deadline_exceeded(it->request_id)
+                                : *a ? P::Response::success(it->request_id, std::move(a->value()))
+                                     : P::Response::failure(it->request_id, to_error(a->code(), a->message())));
+            } catch (const RpcError& e) {
+                ready.push_back(P::Response::failure(it->request_id, e.info));
             }
-            ready.push_back(late ? deadline_exceeded(it->request_id)
-                            : *a ? P::Response::success(it->request_id, std::move(a->value()))
-                                 : P::Response::failure(it->request_id, to_error(a->code(), a->message())));
             it = s.waiting.erase(it);
         }
         more = !s.waiting.empty();
@@ -165,6 +178,7 @@ bool Bridge::send_ready(Session& s) {
 bool Bridge::tick(std::uint64_t conn_id) {
     auto s = find(conn_id);
     if (!s) return false;
+    remote_play_.tick();
     const std::int64_t now = d_.clock.mono_ms();
     std::unique_lock<std::mutex> lk(s->mu);
     if (s->closed || s->expired) return false;
@@ -248,6 +262,7 @@ void Bridge::on_close(std::uint64_t conn_id) {
         sessions_.erase(it);
     }
     auth_.connection_closed(conn_id);
+    remote_play_.drop_session(conn_id);
     bool ended;
     std::string device;
     {
@@ -415,6 +430,21 @@ json Bridge::discovery_probe(const RpcContext& ctx) {
     }
     d_.log.log(LogLevel::Info, "discovery", "probe for " + ctx.device_id + ":" + summary);
     return {{"redaction", "v1"}, {"items", items}};
+}
+
+// Draft 1.2 (nova-sdk PROTOCOL.md §10.8). The notice is not one of console.notify: it has its own limits.
+decltype(RpcContext::later) Bridge::remote_play_begin(const RpcContext& ctx) {
+    auto s = find(ctx.conn_id);
+    if (!s) throw RpcError(ErrorCode::Internal, "session gone");
+    std::string client;
+    {
+        std::lock_guard<std::mutex> lk(s->mu);
+        client = s->client_name;
+    }
+    return remote_play_.begin(ctx.device_id, ctx.conn_id, [&] {
+        const auto shown = d_.platform.notifier->show_notice(P::notice_text(client, "Remote Play registration started").value());
+        return shown && shown.value() >= 0;
+    });
 }
 
 std::vector<Notification> Bridge::notifications() const {
@@ -594,6 +624,7 @@ void Bridge::on_text(std::uint64_t conn_id, const std::string& text) {
         lk.unlock();
         send(*s, P::Response::failure(req.id, ErrorInfo::make(code, msg)));
         s->conn->close(P::ws::close_code::PolicyViolation, reason);  // §1: replay | revoked
+        remote_play_.drop_session(conn_id);
     };
 
     if (s->authenticated) {
@@ -658,6 +689,7 @@ void Bridge::on_text(std::uint64_t conn_id, const std::string& text) {
     }
     if (cap && !cap->available) {
         lk.unlock();
+        if (req.method == "remoteplay.register.end") remote_play_.drop_device(s->device_id);  // given up all the same
         return send(*s, P::Response::failure(req.id, ErrorInfo::make(ErrorCode::CapabilityUnavailable,
                                                                      "capability " + std::string(m->capability) + " is unavailable")));
     }

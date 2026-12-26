@@ -142,6 +142,50 @@ TEST(sdk_client_disk_space) {
     }
 }
 
+// Draft 1.2 remoteplay.* (PROTOCOL.md §10.8), with the fixture's users and PIN; the PIN ends with its connection.
+TEST(sdk_client_remote_play_registration) {
+    nova::hen::Config::Features f;
+    f.remote_play = true;
+    nht::Env env(nht::fixture_path(), -1, f);
+    env.approve = true;
+    REQUIRE(env.rt != nullptr);
+    nova::hen::bridge::BridgeServer server(env.bridge(), env.rt->log(), {"127.0.0.1", 0, 8, 2000});
+    REQUIRE(server.start().is_ok());
+    nova::ConnectionOptions opts;
+    opts.endpoint.port = server.port();
+    opts.reconnect.enabled = false;
+    std::vector<nova::DeviceCredentials> creds;
+    for (const char* name : {"PC", "TV"}) {
+        nova::Client client;
+        REQUIRE(client.connect(opts).ok());
+        auto ticket = client.pair_begin(name, nova::ClientKind::Desktop, nova::ScopeSet{nova::protocol::Scope::PairRemotePlay}).get();
+        REQUIRE(ticket.ok());
+        auto paired = client.pair_complete(*ticket, env.last_code).get();
+        REQUIRE(paired.ok());
+        creds.push_back(paired->credentials);
+    }
+    nova::Client pc, tv;
+    REQUIRE(pc.connect(opts).ok() && pc.login(creds[0]).get().ok());
+    REQUIRE(tv.connect(opts).ok() && tv.login(creds[1]).get().ok());
+    auto users = pc.remoteplay().users().get();
+    REQUIRE(users.ok() && users->size() == 2);
+    CHECK(users->at(0).foreground && users->at(0).account_id == "AQIDBAUGBwg=" && users->at(1).no_account);
+    auto pin = pc.remoteplay().register_begin().get();
+    CHECK(pin.ok() && pin->pin == "01234567" && pin->expires_in_s == 120);
+    CHECK(tv.remoteplay().register_begin().get().code() == nova::ErrorCode::Conflict);
+    pc.disconnect();
+    bool free = false;
+    for (int i = 0; i < 40 && !free; ++i) {
+        std::this_thread::sleep_for(50ms);
+        free = tv.remoteplay().register_begin().get().ok();
+    }
+    CHECK(free);
+    auto registered = tv.remoteplay().register_end().get();
+    CHECK(registered.ok() && *registered == false);
+    tv.disconnect();
+    server.stop();
+}
+
 // Over TCP, on one connection: a drive that never answers delays no other disk, and the server stops with it hung.
 TEST(sdk_client_disk_space_with_a_stuck_drive) {
     struct StuckUsb final : nova::hen::IDisksProvider {

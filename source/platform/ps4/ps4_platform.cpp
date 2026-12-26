@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // PS4 platform backend. Allowed here: declarations from ps4-payload-sdk public
-// headers only, plus the approved per-function exception below
-// (sceKernelSendNotificationRequest). No exploit, kernel access (the SDK's ps4/kernel.h is not used),
+// headers only, plus the per-function exceptions below
+// (sceKernelSendNotificationRequest, and those of remoteplay.*). No exploit, kernel access (the SDK's ps4/kernel.h is not used),
 // privilege change, DRM/licence bypass or keys. PS4 and PS5 backends are kept
 // separate; each claim below stands on its own.
 #include "ps4_platform.hpp"
 
+#include <dlfcn.h>
 #include <sys/mount.h>
 #include <sys/param.h>
 #include <sys/sysctl.h>
@@ -13,9 +14,11 @@
 #include <sys/user.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <optional>
 #include <vector>
 
@@ -264,6 +267,76 @@ public:
     std::uint16_t service_port() const override { return 3232; }
 };
 
+// Draft 1.2 (nova-sdk PROTOCOL.md §10.8), not released, needs a hardware test. Who is signed in. The SDK
+// has no Remote Play library for this console, so no PIN here.
+// Functions outside the SDK's headers: a per-function exception (docs/COMPATIBILITY_MATRIX.md), each exported by the
+// SDK's link stubs and opened at run time as its samples/hello_dlfcn does, so that a missing one never stops NOVA from
+// starting. Off unless features.remote_play.
+class RemotePlay final : public IRemotePlayProvider {
+public:
+    void load() override {
+        // This SDK's dlopen maps a library and does not start it. The SDK's start code loads this one with the call below,
+        // which does both.
+        int (*load_and_start)(unsigned) = nullptr;
+        constexpr unsigned kUserService = 0x80000011;
+        void* user = nullptr;
+        if (find(::dlopen("/system/common/lib/libSceSysmodule.sprx", RTLD_LAZY), "sceSysmoduleLoadModuleInternal", load_and_start) &&
+            load_and_start(kUserService) == 0)
+            user = ::dlopen("/system/common/lib/libSceUserService.sprx", RTLD_LAZY);
+        users_found_ = find(user, "sceUserServiceInitialize", user_init_) && find(user, "sceUserServiceGetLoginUserIdList", login_list_) &&
+                       find(user, "sceUserServiceGetForegroundUser", foreground_) && find(user, "sceUserServiceGetUserName", user_name_) &&
+                       find(user, "sceUserServiceGetNpAccountId", account_id_);
+    }
+    ProviderSupport users_support() const override {
+        auto s = supported({"draft 1.2: not released, needs hardware test", "off unless features.remote_play is true in the config; pairing for it needs features.screen_approval too",
+                            "the users signed in now, with their account ids; changes nothing on the console"});
+        return users_found_ ? s : missing(s, "libSceUserService");
+    }
+    ProviderSupport register_support() const override { return {false, false, {kNoRegister}}; }
+    int users(std::vector<ConsoleUser>& out) override {
+        (void)user_init_(nullptr);  // an error only when it was done before; the next call tells
+        std::int32_t ids[64];  // the sources say 4 or 16: room for more, as nothing here has a length
+        std::fill(std::begin(ids), std::end(ids), -1);
+        if (const int rc = login_list_(ids)) return rc;
+        std::int32_t front = -1;
+        if (foreground_(&front)) front = -1;  // also when nobody is in front
+        for (const auto id : ids) {
+            if (id == -1 || id == 0) continue;
+            ConsoleUser u;
+            u.id = id;
+            u.foreground = id == front;
+            char name[64] = {};
+            if (user_name_(id, name, sizeof name) == 0) u.name.assign(name, ::strnlen(name, sizeof name));
+            std::uint64_t account = 0;
+            if (account_id_(id, &account) == 0) u.account_id = account;
+            out.push_back(std::move(u));
+        }
+        return 0;
+    }
+    int make_pin(std::uint32_t&) override { return -1; }  // these three: never called, register is unsupported
+    int device_registered(std::optional<bool>&, std::string&) override { return -1; }
+    int invalidate_pin() override { return -1; }
+
+private:
+    template <class F>
+    static bool find(void* lib, const char* name, F& f) {
+        f = lib ? reinterpret_cast<F>(::dlsym(lib, name)) : nullptr;
+        return f != nullptr;
+    }
+    static ProviderSupport missing(ProviderSupport s, const std::string& lib) {
+        s.available = false;
+        s.limitations.push_back(lib + " did not start, or it or one of its functions was not found on this firmware");
+        return s;
+    }
+    int (*user_init_)(void*) = nullptr;
+    int (*login_list_)(std::int32_t*) = nullptr;
+    int (*foreground_)(std::int32_t*) = nullptr;
+    int (*user_name_)(std::int32_t, char*, std::size_t) = nullptr;
+    int (*account_id_)(std::int32_t, std::uint64_t*) = nullptr;
+    bool users_found_ = false;
+    static constexpr const char* kNoRegister = "ps4-payload-sdk v0.9 has no Remote Play library: read the PIN in the console's settings";
+};
+
 // The pairing code goes to the payload's standard output, and only while that is a connected socket:
 // the loader's connection to the PC that sent the payload (PROTOCOL.md 4.2; L3: that connection crosses the
 // LAN in cleartext). When the loader gave stdout to klog, a console device, a pipe or a file, or the PC has
@@ -329,6 +402,7 @@ Platform make_platform(const std::string& data_dir) {
     p.klog = std::make_unique<Klog>();
     p.discovery = std::make_unique<Discovery>();
     p.disks = std::make_shared<Disks>();
+    p.remote_play = std::make_shared<RemotePlay>();
     return p;
 }
 

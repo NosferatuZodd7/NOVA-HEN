@@ -172,6 +172,15 @@ jobs:
           curl -sSfL -o sdk.zip "https://github.com/${{ matrix.target.repo }}/releases/download/${{ matrix.target.tag }}/${{ matrix.target.name }}-payload-sdk.zip"
           echo "${{ matrix.target.sha256 }}  sdk.zip" | sha256sum -c -
           unzip -q sdk.zip -d "$RUNNER_TEMP"
+      # A payload stops, without a word, on a firmware its start-up code does not list. v0.50 lists up to 14.22; this
+      # commit, up to 14.42. shortcut: only the start-up code is newer; goes away with the first release after v0.50.
+      - name: Newer PS5 start-up code (firmware 14.23 to 14.42)
+        if: matrix.target.name == 'ps5'
+        run: |
+          git init -q sdk-src
+          git -C sdk-src fetch -q --depth 1 https://github.com/ps5-payload-dev/sdk.git dfcd88c5b30c6afd60a8ee771e46fef23e6a6aa0
+          git -C sdk-src checkout -q FETCH_HEAD
+          make -C sdk-src/crt install DESTDIR="$RUNNER_TEMP/ps5-payload-sdk"
       - name: Configure
         env:
           RELEASE: ${{ inputs.release }}
@@ -185,6 +194,9 @@ jobs:
         run: cmake --build build -j2
       - name: Check output
         run: file build/source/platform/${{ matrix.target.name }}/nova-hen-${{ matrix.target.name }}.elf
+      - name: The PS5 file knows firmware 14.42
+        if: matrix.target.name == 'ps5'
+        run: llvm-objdump-18 -d build/source/platform/ps5/nova-hen-ps5.elf | grep -m1 'cmp.*\$0x14420000'
       # For docs/HARDWARE_TEST_PLAN.md: the ELF to send, with its checksum.
       - name: Checksum
         working-directory: build/source/platform/${{ matrix.target.name }}

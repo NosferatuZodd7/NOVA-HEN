@@ -111,6 +111,7 @@ results="$root/docs/releases/$tag.md"
     echo "- NOVA-SDK: https://github.com/NosferatuZodd7/NOVA-SDK/tree/$sdk_commit"
     echo "- Payload SDKs (versions and checksums in \`THIRD_PARTY_NOTICES.md\`): https://github.com/ps4-payload-dev/sdk/tree/v0.9"
     echo "  and https://github.com/ps5-payload-dev/sdk/tree/v0.50"
+    echo "  (PS5 start-up code: https://github.com/ps5-payload-dev/sdk/tree/dfcd88c5b30c6afd60a8ee771e46fef23e6a6aa0/crt)"
 } > "$out/notes.md"
 
 [ -f "$results" ] || echo "make-release: no $results: the notes say the build was not tested on hardware" >&2

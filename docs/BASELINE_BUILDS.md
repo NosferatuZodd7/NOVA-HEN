@@ -199,6 +199,9 @@ cmake -S . -B build-ps5 -G Ninja -DCMAKE_BUILD_TYPE=Release -DNOVA_HEN_WERROR=ON
 cmake --build build-ps5 -j2                    # build-ps5/source/platform/ps5/nova-hen-ps5.elf
 ```
 
+For firmware 14.23 to 14.42 the PS5 SDK needs the start-up code of its commit `dfcd88c` over the v0.50 release, as CI does:
+`make -C sdk/crt install DESTDIR=/path/to/ps5-payload-sdk`, with `LLVM_CONFIG` set.
+
 `PS4_PAYLOAD_SDK` / `PS5_PAYLOAD_SDK` may also come from the environment. The
 toolchain files turn tests off; there is nothing to run on the build host.
 

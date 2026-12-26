@@ -5,6 +5,9 @@ protocol version.
 
 ## Unreleased
 
+- PS5: the payload is built to start on firmware 14.23, 14.40 and 14.42 too. Until now it stopped there without a message, because
+  the start-up code of ps5-payload-sdk v0.50 knows firmware up to 14.22; it now comes from a later commit of that SDK, and
+  CI checks that the built file lists 14.42. **Build verified only**: not tried on a console.
 - New CI job with the two apps' own code: OrbisLink's `NovaLink` and OrbisLink TV's `NovaClient`, each at a commit of its
   repository, on one `nova-bridge-host` (`tests/apps/`). Both pair and work at the same time; the network of one goes and
   the other goes on; the PC app is closed and opens again; NOVA starts again and is replaced by another build, and nobody

@@ -20,7 +20,7 @@ never in anything you share ([section 9](#9-privacy-when-reporting)).
 |---|---|---|
 | ELF to send | `nova-hen-ps4.elf` | `nova-hen-ps5.elf` |
 | CI artifact | `nova-hen-ps4-elf` | `nova-hen-ps5-elf` |
-| Payload SDK (build) | ps4-payload-sdk v0.9 | ps5-payload-sdk v0.50 |
+| Payload SDK (build) | ps4-payload-sdk v0.9 | ps5-payload-sdk v0.50, start-up code of `dfcd88c` |
 | SDK deploy tool (optional) | `orbis-deploy` | `prospero-deploy` |
 | Start banner | `NOVA Runtime (PS4): Bridge listening on port 7710` | `NOVA Runtime (PS5): Bridge listening on port 7710` |
 | Platform in the log | `ps4` | `ps5` |

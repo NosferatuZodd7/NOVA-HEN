@@ -36,6 +36,9 @@ Checked on 2026-12-11 against the tagged sources:
 | [ps4-payload-sdk](https://github.com/ps4-payload-dev/sdk) v0.9 | `ps4-payload-sdk.zip`, `3190e88255a72161e5ce2f22a8ae8f638a2c5a9d1ff1e0209ed692d36b4d9ec5` | `1a85cb5a8ea12dc2dcfbcc878700d0d097245de7` | No LICENSE file. README, section "License": files in `include/freebsd-9.0` are under BSD licences; unless a file says otherwise, the rest is GPLv3+. Source headers: "version 3 of the License, or (at your option) any later version". |
 | [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk) v0.50 | `ps5-payload-sdk.zip`, `2993a69e52fea04a32bf1753318fc60b3f918ab635bdf946870e7d1849557bb2` | `4122b714c7e7a9449d403812b9d640bf7a55af3f` | LICENSE file: GNU GPL version 3 text. README, section "License": files in `include/freebsd` are under BSD licences; unless a file says otherwise, the rest is GPLv3+. Source headers as for PS4. |
 
+The PS5 build takes the start-up code (`crt/`) from a later commit of the same repository,
+`dfcd88c5b30c6afd60a8ee771e46fef23e6a6aa0`, which also knows firmware 14.23, 14.40 and 14.42; the rest is the v0.50 release.
+
 So both are GPL-3.0-or-later, with BSD-licensed FreeBSD headers. Their C++
 runtimes (libc++, libc++abi, libunwind) are built from LLVM 15.0.7 (PS4) and
 LLVM 18.1.8 (PS5) and are Apache-2.0 WITH LLVM-exception.

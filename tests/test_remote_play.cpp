@@ -352,8 +352,9 @@ TEST(no_notice_no_pin) {
     CHECK_EQ(code(w.call(c, kBegin)), "CAPABILITY_UNAVAILABLE");
     CHECK(Steady::now() - t0 < 4s);
     CHECK_EQ(w.console->count("make_pin"), 1);
+    const int threads = nht::threads_now();
     *released = true;
-    CHECK(nht::threads_settle_at(nht::threads_now()));
+    CHECK(nht::threads_settle_at(threads - 1));  // the notice's own, that still uses `w`
 }
 
 TEST(a_pin_ends_with_its_session_time_and_device) {
